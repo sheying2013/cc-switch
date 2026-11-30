@@ -18,7 +18,7 @@ import {
   X,
   Link2,
 } from "lucide-react";
-import { ToggleRow } from "@/components/ui/toggle-row";
+import { Switch } from "@/components/ui/switch";
 import {
   useGlobalProxyUrl,
   useSetGlobalProxyUrl,
@@ -291,19 +291,29 @@ export function GlobalProxySettings() {
 
       {/* 链式代理配置 */}
       <div className="pt-2 border-t border-border/40">
-        <ToggleRow
-          icon={<Link2 className="h-4 w-4 text-cyan-500" />}
-          title={t("settings.globalProxy.chainingTitle", {
-            defaultValue: "链式代理",
-          })}
-          description={t("settings.globalProxy.chainingDescription", {
-            defaultValue:
-              "将全局出站代理作为供应商单独代理的前置代理 (cc switch live → 全局出站代理 → 供应商代理 → 目标 API)。",
-          })}
-          checked={isChainingEnabled ?? false}
-          onCheckedChange={(checked) => setChainingMutation.mutate(checked)}
-          disabled={setChainingMutation.isPending}
-        />
+        <div className="flex items-start justify-between gap-4">
+          <div className="space-y-1">
+            <div className="flex items-center gap-2 text-sm font-medium">
+              <Link2 className="h-4 w-4 text-cyan-500" />
+              {t("settings.globalProxy.chainingTitle", {
+                defaultValue: "链式代理",
+              })}
+            </div>
+            <p className="text-caption text-fg-2">
+              {t("settings.globalProxy.chainingDescription", {
+                defaultValue:
+                  "将全局出站代理作为供应商单独代理的前置代理 (cc switch live → 全局出站代理 → 供应商代理 → 目标 API)。",
+              })}
+            </p>
+          </div>
+          <Switch
+            checked={isChainingEnabled ?? false}
+            onCheckedChange={(checked: boolean) =>
+              setChainingMutation.mutate(checked)
+            }
+            disabled={setChainingMutation.isPending}
+          />
+        </div>
       </div>
     </div>
   );

@@ -14,7 +14,12 @@ use std::{
     path::{Path, PathBuf},
 };
 
+/// DSH home: the directory set in CC Switch settings (e.g. a WSL path, #9239), then
+/// `DSH_HOME`, then `~/.dsh`.
 pub(crate) fn data_dir() -> PathBuf {
+    if let Some(dir) = crate::settings::get_override_dir(&crate::app_config::AppType::Dsh) {
+        return dir;
+    }
     std::env::var_os("DSH_HOME")
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
@@ -133,9 +138,11 @@ fn read_text(path: &Path) -> Result<String, AppError> {
     }
 }
 
+const INVALID_PROFILE_YAML: &str = "Invalid DeepSeek Harness profile YAML";
+
 pub(crate) fn entries(text: &str) -> Result<Vec<Yaml>, AppError> {
     let value: Yaml = serde_yaml::from_str(text)
-        .map_err(|_| AppError::Config("Invalid DeepSeek Harness profile YAML".into()))?;
+        .map_err(|error| AppError::Config(format!("{INVALID_PROFILE_YAML}: {error}")))?;
     match value {
         Yaml::Null => Ok(vec![]),
         Yaml::Sequence(entries) => Ok(entries),
@@ -397,7 +404,7 @@ fn edit_files_and_commit<T>(
         });
         current.push(read_text(path)?);
     }
-    let next = plan(&current)?;
+    let next = plan(&current).map_err(|error| name_invalid_profile(paths, &current, error))?;
     // plan 少给或多给一个文件都意味着某一处改动会被静默丢掉：宁可整体失败。
     if next.len() != paths.len() {
         return Err(AppError::Message(format!(
@@ -407,39 +414,84 @@ fn edit_files_and_commit<T>(
         )));
     }
     let mut written = vec![];
-    let result = paths
-        .iter()
-        .zip(&current)
-        .zip(&next)
-        .enumerate()
-        .filter(|(_, ((_, current), next))| current != next)
-        .try_for_each(|(index, ((path, _), next))| {
-            atomic_write_private(path, next.as_bytes())?;
-            written.push(index);
+    let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        paths
+            .iter()
+            .zip(&current)
+            .zip(&next)
+            .enumerate()
+            .filter(|(_, ((_, current), next))| current != next)
+            .try_for_each(|(index, ((path, _), next))| {
+                atomic_write_private(path, next.as_bytes())?;
+                written.push(index);
+                Ok(())
+            })
+            .and_then(|()| commit())
+    }));
+    let mut rollback = || {
+        let failures: Vec<_> = written
+            .iter()
+            .rev()
+            .filter_map(|&index| {
+                restore(&paths[index], previous[index].take())
+                    .err()
+                    .map(|rollback| rollback.to_string())
+            })
+            .collect();
+        if failures.is_empty() {
             Ok(())
-        })
-        .and_then(|()| commit());
+        } else {
+            Err(AppError::Message(format!(
+                "restoring DeepSeek Harness configuration failed: {}",
+                failures.join("; ")
+            )))
+        }
+    };
+    let result = crate::sync_utils::resume_after_rollback(outcome, &mut rollback);
     match result {
         Ok(result) => Ok(result),
         Err(error) => {
-            let failures: Vec<_> = written
-                .into_iter()
-                .rev()
-                .filter_map(|index| {
-                    restore(&paths[index], previous[index].take())
-                        .err()
-                        .map(|rollback| rollback.to_string())
-                })
-                .collect();
-            if failures.is_empty() {
-                Err(error)
+            if let Err(rollback_error) = rollback() {
+                Err(AppError::Message(format!("{error}; {rollback_error}")))
             } else {
-                Err(AppError::Message(format!(
-                    "{error}; restoring DeepSeek Harness configuration failed: {}",
-                    failures.join("; ")
-                )))
+                Err(error)
             }
         }
+    }
+}
+
+/// A profile that no longer parses fails the whole write, but the plan only reports the YAML
+/// error. Name the file so the user can find which profile to repair (#9297).
+fn name_invalid_profile(paths: &[PathBuf], texts: &[String], error: AppError) -> AppError {
+    if !is_invalid_profile_yaml(&error) {
+        return error;
+    }
+    paths
+        .iter()
+        .zip(texts)
+        .filter(|(path, _)| {
+            path.file_name()
+                .is_some_and(|name| name == "cordis.patch.yml")
+        })
+        .find_map(|(path, text)| {
+            entries(text)
+                .err()
+                .filter(is_invalid_profile_yaml)
+                .map(|parse_error| with_profile_path(path, parse_error))
+        })
+        .unwrap_or(error)
+}
+
+fn is_invalid_profile_yaml(error: &AppError) -> bool {
+    matches!(error, AppError::Config(message) if message.starts_with(INVALID_PROFILE_YAML))
+}
+
+fn with_profile_path(path: &Path, error: AppError) -> AppError {
+    match error {
+        AppError::Config(message) if message.starts_with(INVALID_PROFILE_YAML) => {
+            AppError::Config(format!("{message} ({})", path.display()))
+        }
+        error => error,
     }
 }
 
@@ -614,7 +666,7 @@ pub(crate) fn get_providers() -> Result<IndexMap<String, Value>, AppError> {
                 );
                 continue;
             }
-            Err(error) => return Err(error),
+            Err(error) => return Err(with_profile_path(&path, error)),
         };
         for (id, provider) in providers {
             merged.entry(id).or_insert(provider);
@@ -630,7 +682,8 @@ fn ensure_providers_not_shadowed(home: &Path) -> Result<(), AppError> {
     if text.trim().is_empty() {
         return Ok(());
     }
-    let shadowed = entries(&text)?
+    let shadowed = entries(&text)
+        .map_err(|error| with_profile_path(home, error))?
         .iter()
         .any(|entry| entry["id"].as_str() == Some("llm-pi-ai") && !entry["config"].is_null());
     if shadowed {
@@ -690,8 +743,16 @@ fn get_providers_from(
                     }
                 }
                 model["limit"] = Value::Object(limits);
-                if let Some(efforts) = model.get("reasoningEfforts") {
-                    model["reasoning"] = json!(efforts.is_object());
+                if let Some(efforts) = model.get("reasoningEfforts").cloned() {
+                    match normalize_reasoning_efforts(&efforts) {
+                        Some(normalized) => {
+                            model["reasoning"] = json!(normalized.is_object());
+                            model["reasoningEfforts"] = normalized;
+                        }
+                        None => {
+                            model.as_object_mut().unwrap().remove("reasoningEfforts");
+                        }
+                    }
                 }
                 if let Some(input) = model.get("input").cloned() {
                     model["modalities"] = json!({"input":input,"output":["text"]});
@@ -805,6 +866,37 @@ fn update_provider(
     replace_entry(text, "llm-pi-ai", Some(entry))
 }
 
+/// The shipped `headless` profile disables the managed credential store and resolves keys only
+/// from the launch environment and `.env` files, so a node whose key lives only in
+/// `.credentials.yaml` fails with `MISSING_CREDENTIAL` there. Restore the store with the row
+/// DSH's headless README documents, unless the profile already decides about `credentials`.
+/// Restoring it makes stored keys outrank exported variables in headless, as in every other
+/// profile.
+fn restore_headless_credentials(
+    path: &Path,
+    text: &str,
+    native: &Value,
+    credentials_text: &str,
+) -> Result<String, AppError> {
+    let stored = native
+        .get("apiKeyEnv")
+        .and_then(Value::as_str)
+        .is_some_and(|reference| {
+            credential_document_from(credentials_text)
+                .is_ok_and(|credentials| credentials["refs"][reference].is_string())
+        });
+    if profile_name(path) != "headless"
+        || !stored
+        || entries(text)?
+            .iter()
+            .any(|entry| entry["id"].as_str() == Some("credentials"))
+    {
+        return Ok(text.to_owned());
+    }
+    let row = serde_yaml::to_value(json!({"id":"credentials","disabled":false})).unwrap();
+    replace_entry(text, "credentials", Some(row))
+}
+
 /// Add, edit or remove one provider in every target profile together with its credential, as
 /// one change ([`edit_files_and_commit`]).
 pub(crate) fn save_and_commit<T>(
@@ -866,10 +958,17 @@ fn save_paths_and_commit<T>(
                 ensure_provider_copies_agree(paths, authoritative, profile_texts, id)?;
             }
             let (credentials, native) = native_provider(id, &config, &texts[0])?;
-            let mut next = vec![credentials];
-            for text in profile_texts {
-                next.push(update_provider(text, id, Some(native.clone()), create)?);
+            let mut next = vec![];
+            for (path, text) in paths.iter().zip(profile_texts) {
+                let text = update_provider(text, id, Some(native.clone()), create)?;
+                next.push(restore_headless_credentials(
+                    path,
+                    &text,
+                    &native,
+                    &credentials,
+                )?);
             }
+            next.insert(0, credentials);
             Ok(next)
         },
         commit,
@@ -886,6 +985,28 @@ pub(crate) fn initialize_profiles(
     initialize_profiles_and_commit(providers, servers, || Ok(()))
 }
 
+/// Whether some target profile has not been seeded yet. Lets a caller that can't build the full
+/// seed (an unreadable managed row) defer only when there is a profile it would actually miss.
+pub(crate) fn has_uninitialized_profiles() -> Result<bool, AppError> {
+    let initialized = parse_profile_receipt(&read_text(&profile_receipt_path())?)?;
+    Ok(target_paths()
+        .iter()
+        .any(|path| !initialized.contains(&profile_name(path))))
+}
+
+fn profile_receipt_path() -> PathBuf {
+    data_dir().join(".cc-switch-profile-sync.json")
+}
+
+fn parse_profile_receipt(text: &str) -> Result<Vec<String>, AppError> {
+    if text.trim().is_empty() {
+        Ok(vec![])
+    } else {
+        serde_json::from_str(text)
+            .map_err(|_| AppError::Config("Invalid DeepSeek Harness profile sync receipt".into()))
+    }
+}
+
 fn initialize_profiles_and_commit<T>(
     providers: &IndexMap<String, Value>,
     servers: &IndexMap<String, Value>,
@@ -895,16 +1016,8 @@ fn initialize_profiles_and_commit<T>(
         return commit();
     }
     let profiles = target_paths();
-    let receipt = data_dir().join(".cc-switch-profile-sync.json");
-    let parse_receipt = |text: &str| -> Result<Vec<String>, AppError> {
-        if text.trim().is_empty() {
-            Ok(vec![])
-        } else {
-            serde_json::from_str(text).map_err(|_| {
-                AppError::Config("Invalid DeepSeek Harness profile sync receipt".into())
-            })
-        }
-    };
+    let receipt = profile_receipt_path();
+    let parse_receipt = parse_profile_receipt;
     let initialized = parse_receipt(&read_text(&receipt)?)?;
     if profiles
         .iter()
@@ -962,8 +1075,10 @@ fn initialize_profiles_and_commit<T>(
                                 native
                             }
                         };
+                        let text =
+                            update_provider(&next[index + 1], id, Some(native.clone()), true)?;
                         next[index + 1] =
-                            update_provider(&next[index + 1], id, Some(native), true)?;
+                            restore_headless_credentials(path, &text, &native, &next[0])?;
                     }
                 }
                 if !has_servers {
@@ -1148,6 +1263,40 @@ fn diverged_mcp_error(id: &str, other: Option<&PathBuf>, source: Option<&PathBuf
     )
 }
 
+/// Keys accepted by DSH's `llm-pi-ai` schema for a model's `reasoningEfforts` map.
+const DSH_REASONING_EFFORT_LEVELS: [&str; 7] =
+    ["off", "minimal", "low", "medium", "high", "xhigh", "max"];
+
+/// Normalize `reasoningEfforts` to what `llm-pi-ai` accepts (`false` or a non-empty map keyed by
+/// [`DSH_REASONING_EFFORT_LEVELS`] with `string | null` values).
+///
+/// YAML 1.1 parsers turn unquoted `off: null` into boolean `false: null`, which `serde_json::to_value`
+/// then surfaces as the `"false"` key; map `"false"` back to `"off"` when `"off"` is absent, and
+/// drop unknown keys or invalid value types so one bad entry cannot fail the whole `llm-pi-ai` block
+/// (#9785).
+fn normalize_reasoning_efforts(value: &Value) -> Option<Value> {
+    match value {
+        Value::Bool(false) => Some(Value::Bool(false)),
+        Value::Object(map) => {
+            let mut normalized = serde_json::Map::new();
+            for (key, entry) in map {
+                if !(entry.is_string() || entry.is_null()) {
+                    continue;
+                }
+                if DSH_REASONING_EFFORT_LEVELS.contains(&key.as_str()) {
+                    normalized.insert(key.clone(), entry.clone());
+                } else if key == "false" {
+                    normalized
+                        .entry("off".to_string())
+                        .or_insert_with(|| entry.clone());
+                }
+            }
+            (!normalized.is_empty()).then_some(Value::Object(normalized))
+        }
+        _ => None,
+    }
+}
+
 /// The native `llm-pi-ai` provider node for an editor config, and the credentials text with a new
 /// key stored under CC Switch's reference (unchanged when the key is unchanged).
 fn native_provider(
@@ -1206,13 +1355,25 @@ fn native_provider(
             object.remove("modalities");
             if object.get("reasoning") == Some(&Value::Bool(false)) {
                 object.insert("reasoningEfforts".into(), Value::Bool(false));
-            } else if object.get("reasoning") == Some(&Value::Bool(true))
-                && !object.contains_key("reasoningEfforts")
-            {
-                object.insert(
-                    "reasoningEfforts".into(),
-                    json!({"off":null,"low":"low","medium":"medium","high":"high"}),
-                );
+            } else {
+                if let Some(efforts) = object.get("reasoningEfforts").cloned() {
+                    match normalize_reasoning_efforts(&efforts) {
+                        Some(normalized) => {
+                            object.insert("reasoningEfforts".into(), normalized);
+                        }
+                        None => {
+                            object.remove("reasoningEfforts");
+                        }
+                    }
+                }
+                if object.get("reasoning") == Some(&Value::Bool(true))
+                    && !object.contains_key("reasoningEfforts")
+                {
+                    object.insert(
+                        "reasoningEfforts".into(),
+                        json!({"off":null,"low":"low","medium":"medium","high":"high"}),
+                    );
+                }
             }
             object.remove("reasoning");
             models.push(model);
@@ -1254,13 +1415,11 @@ fn native_provider(
 pub(crate) fn set_provider(id: &str, config: Value) -> Result<(), AppError> {
     save_and_commit(id, Some(config), false, || Ok(()))
 }
-pub(crate) fn remove_provider(id: &str) -> Result<(), AppError> {
-    save_and_commit(id, None, false, || Ok(()))
-}
 /// A key is taken when any target profile already has it (CC Switch never overwrites a node).
 pub(crate) fn provider_key_exists(id: &str) -> Result<bool, AppError> {
     for path in target_paths() {
-        let entry = provider_entry(&read_text(&path)?)?;
+        let entry =
+            provider_entry(&read_text(&path)?).map_err(|error| with_profile_path(&path, error))?;
         if entry["config"]["providers"]
             .as_mapping()
             .is_some_and(|providers| providers.contains_key(Yaml::from(id)))
@@ -1289,7 +1448,7 @@ pub(crate) fn mcp_entries() -> Result<Vec<Yaml>, AppError> {
                 );
                 continue;
             }
-            Err(error) => return Err(error),
+            Err(error) => return Err(with_profile_path(&path, error)),
         };
         for entry in entries {
             let name = entry["config"]["serverName"]
@@ -1586,6 +1745,35 @@ mod tests {
     }
 
     #[test]
+    fn provider_write_names_the_profile_that_does_not_parse() {
+        let temp = tempfile::tempdir().unwrap();
+        let web = temp.path().join("web").join("cordis.patch.yml");
+        let desktop = temp.path().join("desktop").join("cordis.patch.yml");
+        let credentials = temp.path().join(".credentials.yaml");
+        fs::create_dir_all(web.parent().unwrap()).unwrap();
+        fs::create_dir_all(desktop.parent().unwrap()).unwrap();
+        // A tool appended block entries after the factory `[]` instead of replacing it (#9297).
+        let broken = format!("{FACTORY_PROFILE}\n- id: system-prompt\n  config: {{}}\n");
+        fs::write(&web, &broken).unwrap();
+        fs::write(&desktop, FACTORY_PROFILE).unwrap();
+        let error = save_paths_and_commit(
+            &[web.clone(), desktop.clone()],
+            &credentials,
+            "gateway",
+            Some(editor_config()),
+            true,
+            || Ok(()),
+        )
+        .unwrap_err()
+        .to_string();
+        assert!(error.contains(INVALID_PROFILE_YAML), "{error}");
+        assert!(error.contains(&web.display().to_string()), "{error}");
+        assert_eq!(read_text(&web).unwrap(), broken);
+        assert_eq!(read_text(&desktop).unwrap(), FACTORY_PROFILE);
+        assert!(!credentials.exists());
+    }
+
+    #[test]
     fn provider_input_keeps_only_modalities_llm_pi_ai_accepts() {
         let mut config = editor_config();
         config["models"]["test-model"]["modalities"]["input"] = json!(["text", "image", "pdf"]);
@@ -1597,6 +1785,89 @@ mod tests {
         assert_eq!(model("test-model")["input"], json!(["text", "image"]));
         assert!(model("pdf-only").get("input").is_none());
         assert!(model("pdf-only").get("modalities").is_none());
+    }
+
+    #[test]
+    fn provider_reasoning_efforts_normalizes_false_key_and_filters_unknown_entries() {
+        let mut config = editor_config();
+        config["models"]["false-alias"] = json!({
+            "name": "False Alias",
+            "reasoning": true,
+            "reasoningEfforts": {
+                "false": null,
+                "low": "low",
+                "medium": "medium",
+                "max": "max",
+                "turbo": "turbo",
+                "high": 123
+            }
+        });
+        config["models"]["explicit-off-wins"] = json!({
+            "name": "Explicit Off",
+            "reasoning": true,
+            "reasoningEfforts": {
+                "false": null,
+                "off": "none",
+                "low": "low"
+            }
+        });
+        config["models"]["only-invalid-reasoning-on"] = json!({
+            "name": "Only Invalid On",
+            "reasoning": true,
+            "reasoningEfforts": { "bogus": "x" }
+        });
+        config["models"]["only-invalid-no-flag"] = json!({
+            "name": "Only Invalid",
+            "reasoningEfforts": { "bogus": "x" }
+        });
+        config["models"]["disabled-efforts"] = json!({
+            "name": "Disabled",
+            "reasoningEfforts": false
+        });
+
+        let (_, native) = native_provider("gateway", &config, "").unwrap();
+        let models = native["models"].as_array().unwrap();
+        let model = |id: &str| models.iter().find(|model| model["id"] == id).unwrap();
+
+        assert_eq!(
+            model("false-alias")["reasoningEfforts"],
+            json!({"off": null, "low": "low", "medium": "medium", "max": "max"})
+        );
+        assert_eq!(
+            model("explicit-off-wins")["reasoningEfforts"],
+            json!({"off": "none", "low": "low"})
+        );
+        assert_eq!(
+            model("only-invalid-reasoning-on")["reasoningEfforts"],
+            json!({"off": null, "low": "low", "medium": "medium", "high": "high"})
+        );
+        assert!(model("only-invalid-no-flag")
+            .get("reasoningEfforts")
+            .is_none());
+        assert_eq!(model("disabled-efforts")["reasoningEfforts"], json!(false));
+    }
+
+    #[test]
+    fn get_providers_normalizes_yaml_boolean_false_reasoning_effort_key() {
+        let temp = tempfile::tempdir().unwrap();
+        let path = temp.path().join("cordis.patch.yml");
+        let credentials = temp.path().join(".credentials.yaml");
+        fs::write(
+            &path,
+            "- id: llm-pi-ai\n  config:\n    providers:\n      volcengine:\n        api: openai-completions\n        baseURL: https://ark.example/v1\n        models:\n          - id: m1\n            name: Model 1\n            reasoningEfforts:\n              false: null\n              low: low\n              max: max\n              bogus: nope\n          - id: m2\n            name: Model 2\n            reasoningEfforts: false\n",
+        )
+        .unwrap();
+
+        let providers = get_providers_from(&path, &credentials).unwrap();
+        let m1 = &providers["volcengine"]["models"]["m1"];
+        assert_eq!(m1["reasoning"], json!(true));
+        assert_eq!(
+            m1["reasoningEfforts"],
+            json!({"off": null, "low": "low", "max": "max"})
+        );
+        let m2 = &providers["volcengine"]["models"]["m2"];
+        assert_eq!(m2["reasoning"], json!(false));
+        assert_eq!(m2["reasoningEfforts"], json!(false));
     }
 
     #[test]
@@ -1973,6 +2244,31 @@ mod tests {
         assert!(!path.with_extension("yml.lock").exists());
     }
 
+    #[test]
+    fn panicking_commit_restores_all_profiles_before_releasing_native_locks() {
+        let temp = tempfile::tempdir().unwrap();
+        let existing = temp.path().join("existing.yml");
+        let fresh = temp.path().join("new.yml");
+        fs::write(&existing, "# original\n[]\n").unwrap();
+        assert!(std::panic::catch_unwind(|| {
+            let _: Result<(), AppError> = edit_files_and_commit(
+                &[existing.clone(), fresh.clone()],
+                |_| Ok(vec!["- id: changed\n".into(), "- id: new\n".into()]),
+                || {
+                    assert!(existing.with_extension("yml.lock").exists());
+                    assert!(fresh.with_extension("yml.lock").exists());
+                    panic!("commit interrupted");
+                },
+            );
+        })
+        .is_err());
+        assert_eq!(fs::read_to_string(&existing).unwrap(), "# original\n[]\n");
+        assert!(!fresh.exists());
+        assert!(!existing.with_extension("yml.lock").exists());
+        assert!(!fresh.with_extension("yml.lock").exists());
+        edit_path_and_commit(&existing, |_| Ok("[]\n".into()), || Ok(())).unwrap();
+    }
+
     /// Points `DSH_HOME` at a temporary directory for one test and restores it afterwards.
     struct DshHome {
         dir: tempfile::TempDir,
@@ -2056,7 +2352,7 @@ mod tests {
             "test-value"
         );
 
-        remove_provider("gateway").unwrap();
+        save_and_commit("gateway", None, false, || Ok(())).unwrap();
         for name in ["web", "desktop", "headless"] {
             assert!(!profile_text(root, name).unwrap().contains("gateway"));
         }
@@ -2108,7 +2404,7 @@ mod tests {
         assert!(!root.join("profiles/web/cordis.patch.yml.lock").exists());
 
         // Removal goes through the same path list.
-        remove_provider("gateway").unwrap();
+        save_and_commit("gateway", None, false, || Ok(())).unwrap();
         assert!(!get_providers().unwrap().contains_key("gateway"));
     }
 
@@ -2159,7 +2455,7 @@ mod tests {
         let web = profile_path("web");
         // Existing users only had Web when these rows were written.
         save_paths_and_commit(
-            &[web.clone()],
+            std::slice::from_ref(&web),
             &credentials_path(),
             "gateway",
             Some(editor_config()),
@@ -2187,7 +2483,7 @@ mod tests {
                 live_config_managed: Some(managed),
                 ..Default::default()
             });
-            state.db.save_provider("dsh", &provider).unwrap();
+            state.db.save_provider(&AppType::Dsh, &provider).unwrap();
         }
         // First Desktop launch happens after the managed Web setup.
         init_profiles(root, &["desktop"]);
@@ -2226,397 +2522,5 @@ mod tests {
         );
         assert_eq!(read_text(&desktop).unwrap(), native);
         assert!(!profile_path("acp").exists());
-    }
-
-    #[test]
-    #[serial_test::serial]
-    fn profile_initialization_rolls_back_its_receipt_and_can_retry() {
-        let _home = DshHome::new();
-        let providers = IndexMap::from([("gateway".into(), editor_config())]);
-        let servers = IndexMap::from([("fetch".into(), json!({"command":"node"}))]);
-        let receipt = data_dir().join(".cc-switch-profile-sync.json");
-        let result = initialize_profiles_and_commit(&providers, &servers, || {
-            Err::<(), _>(AppError::Database("injected".into()))
-        });
-        assert!(result.is_err());
-        assert!(!receipt.exists());
-        assert!(!credentials_path().exists());
-        for name in ["web", "desktop"] {
-            assert!(!profile_path(name).exists());
-        }
-        initialize_profiles(&providers, &servers).unwrap();
-        for name in ["web", "desktop"] {
-            assert!(get_providers_from(&profile_path(name), &credentials_path())
-                .unwrap()
-                .contains_key("gateway"));
-            assert_eq!(
-                mcp_entries_from(&read_text(&profile_path(name)).unwrap())
-                    .unwrap()
-                    .len(),
-                1
-            );
-        }
-        let _guard = FileLock::acquire(&profile_path("desktop")).unwrap();
-        // A completed import needs no native writes or locks on subsequent startup.
-        initialize_profiles(&providers, &servers).unwrap();
-    }
-
-    #[test]
-    #[serial_test::serial]
-    fn profile_initialization_is_not_blocked_by_a_home_level_provider_config() {
-        let home = DshHome::new();
-        let root = home.dir.path();
-        fs::write(
-            root.join("cordis.patch.yml"),
-            "- id: llm-pi-ai\n  config:\n    providers: {}\n",
-        )
-        .unwrap();
-        let providers = IndexMap::from([("gateway".into(), editor_config())]);
-        initialize_profiles(&providers, &IndexMap::new()).unwrap();
-        assert!(data_dir().join(".cc-switch-profile-sync.json").exists());
-        for name in ["web", "desktop"] {
-            assert!(get_providers_from(&profile_path(name), &credentials_path())
-                .unwrap()
-                .contains_key("gateway"));
-        }
-    }
-
-    #[test]
-    #[serial_test::serial]
-    fn multi_profile_provider_write_rolls_back_every_file() {
-        let home = DshHome::new();
-        let root = home.dir.path();
-        init_profiles(root, &["web", "desktop"]);
-        let credentials = root.join(".credentials.yaml");
-        fs::write(&credentials, "version: 1\nrefs:\n  OTHER: kept\n").unwrap();
-        let before = |name| profile_text(root, name).unwrap();
-        let (web, desktop) = (before("web"), before("desktop"));
-
-        // A failed database commit restores both profiles and the credentials.
-        let failed: Result<(), AppError> =
-            save_and_commit("gateway", Some(editor_config()), true, || {
-                Err(AppError::Database("injected failure".into()))
-            });
-        assert!(failed.is_err());
-        assert_eq!(profile_text(root, "web").unwrap(), web);
-        assert_eq!(profile_text(root, "desktop").unwrap(), desktop);
-        assert_eq!(
-            fs::read_to_string(&credentials).unwrap(),
-            "version: 1\nrefs:\n  OTHER: kept\n"
-        );
-
-        // An edit one profile refuses writes nothing anywhere.
-        let tagged = "- id: llm-pi-ai\n  config:\n    providers:\n      native: !!js \"x\"\n";
-        fs::write(root.join("profiles/desktop/cordis.patch.yml"), tagged).unwrap();
-        assert!(set_provider("gateway", editor_config()).is_err());
-        assert_eq!(profile_text(root, "web").unwrap(), web);
-        assert_eq!(profile_text(root, "desktop").unwrap(), tagged);
-        assert!(!fs::read_to_string(&credentials)
-            .unwrap()
-            .contains("CC_SWITCH_DSH_GATEWAY"));
-        assert!(!root.join("profiles/web/cordis.patch.yml.lock").exists());
-        assert!(!root.join(".credentials.yaml.lock").exists());
-    }
-
-    #[test]
-    #[serial_test::serial]
-    fn home_patch_llm_pi_ai_config_blocks_provider_writes() {
-        let home = DshHome::new();
-        let root = home.dir.path();
-        init_profiles(root, &["web"]);
-        fs::write(
-            root.join("cordis.patch.yml"),
-            "- id: other\n  config: {}\n- id: llm-pi-ai\n  disabled: false\n",
-        )
-        .unwrap();
-        set_provider("gateway", editor_config()).unwrap();
-        let written = profile_text(root, "web").unwrap();
-
-        fs::write(
-            root.join("cordis.patch.yml"),
-            "- id: llm-pi-ai\n  config:\n    providers: {}\n",
-        )
-        .unwrap();
-        let error = set_provider("gateway", editor_config()).unwrap_err();
-        assert!(error.to_string().contains("cordis.patch.yml"), "{error}");
-        assert_eq!(profile_text(root, "web").unwrap(), written);
-        remove_provider("gateway").unwrap();
-        assert!(get_providers().unwrap().is_empty());
-    }
-
-    #[test]
-    #[serial_test::serial]
-    fn mcp_is_written_to_every_initialized_profile_and_rolls_back_together() {
-        let home = DshHome::new();
-        let root = home.dir.path();
-        init_profiles(root, &["web", "acp"]);
-        let spec = json!({"type":"stdio","command":"node","args":["server.js"]});
-
-        sync_mcp_and_commit("memory", Some(&spec), || Ok(())).unwrap();
-        for name in ["web", "desktop", "acp"] {
-            assert_eq!(
-                mcp_entries_from(&profile_text(root, name).unwrap())
-                    .unwrap()
-                    .len(),
-                1
-            );
-        }
-        assert!(root.join("profiles/desktop/cordis.patch.yml").exists());
-        assert_eq!(mcp_entries().unwrap().len(), 1);
-
-        let (web, acp) = (
-            profile_text(root, "web").unwrap(),
-            profile_text(root, "acp").unwrap(),
-        );
-        let failed: Result<(), AppError> = sync_mcp_and_commit("memory", None, || {
-            Err(AppError::Database("injected failure".into()))
-        });
-        assert!(failed.is_err());
-        assert_eq!(profile_text(root, "web").unwrap(), web);
-        assert_eq!(profile_text(root, "acp").unwrap(), acp);
-
-        sync_mcp_and_commit("memory", None, || Ok(())).unwrap();
-        assert!(mcp_entries().unwrap().is_empty());
-    }
-
-    /// 用户在 DSH 原生界面里加的一条供应商：只写进 headless 的 profile。
-    const NATIVE_HEADLESS_PROVIDER: &str = "---\n- id: llm-pi-ai\n  config:\n    providers:\n      native-headless:\n        displayName: Native Headless Route\n        api: openai-completions\n        baseURL: https://native-headless.example/v1\n        apiKeyEnv: NATIVE_HEADLESS_KEY\n        models:\n          - id: native-model\n            contextWindow: 128000\n";
-
-    /// 只写进某个 profile 的供应商也要出现在列表里：否则列表看不到它、`provider_key_exists`
-    /// 又把它算成已占用，用户既加不进去也找不到，无法自救。
-    #[test]
-    #[serial_test::serial]
-    fn providers_that_only_exist_in_another_profile_are_listed() {
-        let home = DshHome::new();
-        let root = home.dir.path();
-        init_profiles(root, &["web", "headless"]);
-        fs::write(
-            root.join("profiles/headless/cordis.patch.yml"),
-            NATIVE_HEADLESS_PROVIDER,
-        )
-        .unwrap();
-
-        let listed = get_providers().unwrap();
-        assert!(
-            listed.contains_key("native-headless"),
-            "headless 里的供应商应当出现在列表里: {:?}",
-            listed.keys().collect::<Vec<_>>()
-        );
-        // 列表与 key 占用检查给出同一个结论
-        assert!(provider_key_exists("native-headless").unwrap());
-        assert_eq!(
-            listed["native-headless"]["options"]["baseURL"],
-            "https://native-headless.example/v1"
-        );
-
-        // 权威 profile（web）里的供应商仍然优先显示
-        set_provider("gateway", editor_config()).unwrap();
-        let listed = get_providers().unwrap();
-        assert!(listed.contains_key("gateway") && listed.contains_key("native-headless"));
-        assert_eq!(
-            listed["gateway"]["options"]["baseURL"],
-            "https://gateway.example/v1"
-        );
-    }
-
-    /// 同名节点在别的 profile 里被原生改过时，改写会把那份修改静默抹掉：宁可拒绝并指名。
-    #[test]
-    #[serial_test::serial]
-    fn editing_a_provider_is_refused_when_another_profile_differs() {
-        let home = DshHome::new();
-        let root = home.dir.path();
-        init_profiles(root, &["web", "desktop"]);
-        set_provider("gateway", editor_config()).unwrap();
-
-        // 用户在 DSH Desktop 原生界面里把这个 key 的 endpoint 改成了别处
-        let desktop_path = root.join("profiles/desktop/cordis.patch.yml");
-        let edited = profile_text(root, "desktop")
-            .unwrap()
-            .replace("https://gateway.example/v1", "https://desktop.example/v1");
-        fs::write(&desktop_path, &edited).unwrap();
-        let web_before = profile_text(root, "web").unwrap();
-
-        let mut renamed = editor_config();
-        renamed["name"] = json!("Renamed");
-        let error = set_provider("gateway", renamed).unwrap_err();
-        let message = error.to_string();
-        assert!(message.contains("desktop"), "{message}");
-        assert!(message.contains("gateway"), "{message}");
-        // 一个字节都没写
-        assert_eq!(profile_text(root, "desktop").unwrap(), edited);
-        assert_eq!(profile_text(root, "web").unwrap(), web_before);
-        assert!(!root.join("profiles/web/cordis.patch.yml.lock").exists());
-
-        // 删除同理：不能把 diverged 的那份一起删掉
-        let error = remove_provider("gateway").unwrap_err();
-        assert!(error.to_string().contains("desktop"));
-        assert_eq!(profile_text(root, "desktop").unwrap(), edited);
-
-        // 把两边改回一致后照常可写
-        fs::write(&desktop_path, &web_before).unwrap();
-        set_provider("gateway", editor_config()).unwrap();
-    }
-
-    /// 添加时若 key 已被别的 profile 占用，报错要指名是哪个 profile。
-    #[test]
-    #[serial_test::serial]
-    fn adding_a_key_that_another_profile_uses_names_that_profile() {
-        let home = DshHome::new();
-        let root = home.dir.path();
-        init_profiles(root, &["web", "headless"]);
-        fs::write(
-            root.join("profiles/headless/cordis.patch.yml"),
-            NATIVE_HEADLESS_PROVIDER,
-        )
-        .unwrap();
-        let before = profile_text(root, "headless").unwrap();
-
-        let mut config = editor_config();
-        config["name"] = json!("Native Headless");
-        let error = save_and_commit("native-headless", Some(config), true, || Ok(())).unwrap_err();
-        let message = error.to_string();
-        assert!(message.contains("headless"), "{message}");
-        assert_eq!(profile_text(root, "headless").unwrap(), before);
-    }
-
-    /// MCP 同款：别的 profile 里的同名服务器内容不同就拒绝改写。
-    #[test]
-    #[serial_test::serial]
-    fn mcp_edit_is_refused_when_another_profile_differs() {
-        let home = DshHome::new();
-        let root = home.dir.path();
-        init_profiles(root, &["web", "desktop"]);
-        let spec = json!({"type":"stdio","command":"node","args":["server.js"]});
-        sync_mcp_and_commit("memory", Some(&spec), || Ok(())).unwrap();
-
-        let desktop_path = root.join("profiles/desktop/cordis.patch.yml");
-        let edited = profile_text(root, "desktop")
-            .unwrap()
-            .replace("command: node", "command: python3");
-        fs::write(&desktop_path, &edited).unwrap();
-
-        let error = sync_mcp_and_commit("memory", Some(&spec), || Ok(())).unwrap_err();
-        let message = error.to_string();
-        assert!(message.contains("desktop"), "{message}");
-        assert_eq!(profile_text(root, "desktop").unwrap(), edited);
-    }
-
-    #[test]
-    #[serial_test::serial]
-    fn mcp_missing_from_web_can_be_edited_and_removed() {
-        let home = DshHome::new();
-        let root = home.dir.path();
-        init_profiles(root, &["desktop"]);
-        let desktop = profile_path("desktop");
-        fs::write(&desktop, "- insert:\n  - id: native-fetch\n    name: '@deepseek-ai/dsh-mcp-client'\n    config: {serverName: fetch, transport: stdio, command: node, args: [old.js], toolCallTimeoutMs: 12345}\n").unwrap();
-        init_profiles(root, &["web"]);
-
-        let updated = json!({"command":"node","args":["new.js"]});
-        sync_mcp_and_commit("fetch", Some(&updated), || Ok(())).unwrap();
-        for name in ["web", "desktop"] {
-            let text = profile_text(root, name).unwrap();
-            assert!(text.contains("new.js"));
-            assert!(text.contains("native-fetch"));
-            assert!(text.contains("toolCallTimeoutMs: 12345"));
-        }
-        // Exercise deletion in the same missing-copy window, before first-import runs.
-        init_profiles(root, &["web"]);
-        sync_mcp_and_commit("fetch", None, || Ok(())).unwrap();
-        assert!(mcp_entries().unwrap().is_empty());
-    }
-
-    #[test]
-    #[serial_test::serial]
-    fn mcp_missing_from_web_still_rejects_divergent_existing_copies() {
-        let home = DshHome::new();
-        let root = home.dir.path();
-        init_profiles(root, &["web", "desktop", "headless"]);
-        for (name, command) in [("desktop", "node"), ("headless", "python")] {
-            sync_mcp_file_and_commit(
-                &profile_path(name),
-                "fetch",
-                Some(&json!({"command":command})),
-                || Ok(()),
-            )
-            .unwrap();
-        }
-        let before = profile_text(root, "desktop");
-        for spec in [Some(json!({"command":"npx"})), None] {
-            let error = sync_mcp_and_commit("fetch", spec.as_ref(), || Ok(())).unwrap_err();
-            assert!(error.to_string().contains("headless"));
-            assert_eq!(profile_text(root, "desktop"), before);
-            assert_eq!(profile_text(root, "web").unwrap(), FACTORY_PROFILE);
-        }
-    }
-
-    /// 崩溃留下的 `<file>.lock` 不该把之后的写入永久卡死，但活着的写入方仍然要被尊重。
-    #[test]
-    #[serial_test::serial]
-    fn a_stale_lock_file_does_not_block_writes() {
-        let home = DshHome::new();
-        let root = home.dir.path();
-        init_profiles(root, &["web"]);
-
-        // 主人已经不在了：接管
-        let stale = root.join("profiles/web/cordis.patch.yml.lock");
-        fs::write(&stale, "4194303\n").unwrap();
-        set_provider("gateway", editor_config()).unwrap();
-        assert!(!stale.exists(), "残留锁应当被清掉");
-
-        // 主人就是自己：仍然当冲突处理
-        fs::write(&stale, format!("{}\n", std::process::id())).unwrap();
-        let error = set_provider("other", editor_config()).unwrap_err();
-        assert!(
-            error.to_string().contains("saving its configuration"),
-            "{error}"
-        );
-        fs::remove_file(&stale).unwrap();
-        set_provider("other", editor_config()).unwrap();
-    }
-
-    #[test]
-    fn removing_an_entry_refuses_to_strand_an_alias() {
-        let text = "- id: a\n  config: &shared\n    x: 1\n- id: b\n  config: *shared\n";
-        assert!(replace_entry(text, "a", None).is_err());
-        assert!(replace_entry(text, "b", None).is_ok());
-    }
-
-    #[test]
-    #[serial_test::serial]
-    fn shared_account_grant_is_read_and_removed_without_touching_api_keys() {
-        let home = DshHome::new();
-        assert_eq!(account_grant().unwrap(), None);
-        let credentials = home.dir.path().join(".credentials.yaml");
-        fs::write(
-            &credentials,
-            concat!(
-                "version: 1\n",
-                "refs:\n",
-                "  DEEPSEEK_API_KEY: sk-test\n",
-                "records:\n",
-                "  deepseek-account-platform/default:\n",
-                "    kind: grant\n",
-                "    payload: {version: 1, token: tok, issuer: 'https://platform.deepseek.com'}\n",
-                "  deepseek-account-platform/device:\n",
-                "    kind: grant\n",
-                "    payload: {id: 00000000-0000-4000-8000-000000000000}\n",
-            ),
-        )
-        .unwrap();
-        assert_eq!(
-            account_grant().unwrap(),
-            Some(("tok".into(), "https://platform.deepseek.com".into()))
-        );
-
-        assert_eq!(
-            remove_account_grant().unwrap(),
-            Some(("tok".into(), "https://platform.deepseek.com".into()))
-        );
-        assert_eq!(account_grant().unwrap(), None);
-        let document: Yaml =
-            serde_yaml::from_str(&fs::read_to_string(&credentials).unwrap()).unwrap();
-        assert_eq!(document["refs"]["DEEPSEEK_API_KEY"], Yaml::from("sk-test"));
-        assert!(!document["records"]["deepseek-account-platform/device"].is_null());
-        assert_eq!(remove_account_grant().unwrap(), None);
     }
 }

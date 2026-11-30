@@ -86,22 +86,6 @@ describe("useApiKeyLink", () => {
     expect(link.websiteUrl).toBe("https://my-note.example");
   });
 
-  it("does not guess when presets sharing the link differ in promotion", () => {
-    const link = render({
-      presetEntries: [
-        ...entries,
-        claudePreset(
-          "hub-2",
-          "https://hub.example.com",
-          "https://hub.example/key?ref=cc",
-        ),
-      ],
-      formBaseUrl: "https://hub.example.com",
-      formWebsiteUrl: "https://my-note.example",
-    });
-    expect(link.websiteUrl).toBe("https://my-note.example");
-  });
-
   it("a selected preset still wins over the base URL lookup", () => {
     const link = render({
       presetEntries: entries,

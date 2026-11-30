@@ -14,7 +14,7 @@ export type AppPage =
   | "openclawConfig"
   | "hermesMemory";
 
-export type GlobalPage = "usage" | "sessions" | "apps";
+export type GlobalPage = "usage" | "plugins" | "sessions" | "apps";
 
 export type View = AppPage | GlobalPage | "settings";
 
@@ -42,7 +42,7 @@ const APP_PAGES: AppPage[] = [
   "hermesMemory",
 ];
 
-const GLOBAL_PAGES: GlobalPage[] = ["usage", "sessions", "apps"];
+const GLOBAL_PAGES: GlobalPage[] = ["usage", "plugins", "sessions", "apps"];
 
 export const VIEW_STORAGE_KEY = "cc-switch-last-view";
 export const APP_STORAGE_KEY = "cc-switch-last-app";
@@ -56,10 +56,6 @@ const LEGACY_VIEWS: Record<string, View> = {
 
 export function isAppPage(view: View): view is AppPage {
   return (APP_PAGES as string[]).includes(view);
-}
-
-export function isGlobalPage(view: View): view is GlobalPage {
-  return (GLOBAL_PAGES as string[]).includes(view);
 }
 
 export function parseView(value: string | null | undefined): View | null {
@@ -97,29 +93,6 @@ export function storeView(view: View) {
     localStorage.setItem(VIEW_STORAGE_KEY, view);
   } catch {
     // 存不了就算了：下次启动回到供应商页
-  }
-}
-
-/**
- * 旧的设置页签名 → 新的设置分组。用量统计、认证已经搬成全局页，由调用方改走全局页。
- */
-export function normalizeSettingsSection(
-  tab: string | null | undefined,
-): SettingsSection {
-  switch (tab) {
-    case "proxy":
-    case "routing":
-      return "routing";
-    case "advanced":
-    case "data":
-      return "data";
-    case "appConfig":
-    case "network":
-    case "about":
-    case "general":
-      return tab;
-    default:
-      return "general";
   }
 }
 

@@ -29,7 +29,8 @@ import {
 } from "@/utils/deeplinkRisk";
 import { decodeBase64Utf8 } from "@/lib/utils/base64";
 import { Switch } from "@/components/ui/switch";
-import { getAppLabel, isAdditiveAppId } from "@/config/appConfig";
+import { getAppLabel } from "@/config/appConfig";
+import { APP_SPECS } from "@/config/appSpecs";
 import { normalizeIconDataUri } from "@/utils/customIcon";
 import {
   CODING_PLAN_PROVIDERS,
@@ -67,11 +68,11 @@ async function loadLinkIcon(url: string): Promise<string | undefined> {
  * 一直是写进去的，初始值保持打开；切换式应用和提示词默认关闭。
  */
 function initialActivation(request: DeepLinkImportRequest): boolean {
-  if (
-    request.resource === "provider" &&
-    request.app &&
-    isAdditiveAppId(request.app)
-  ) {
+  const appSpec =
+    request.app && request.app in APP_SPECS
+      ? APP_SPECS[request.app as keyof typeof APP_SPECS]
+      : undefined;
+  if (request.resource === "provider" && appSpec?.additive) {
     return request.enabled ?? true;
   }
   return request.enabled === true;
@@ -807,7 +808,9 @@ export function DeepLinkImportDialog() {
                   htmlFor="deeplink-activate-after-import"
                   className="text-sm font-medium"
                 >
-                  {request.app && isAdditiveAppId(request.app)
+                  {request.app &&
+                  request.app in APP_SPECS &&
+                  APP_SPECS[request.app as keyof typeof APP_SPECS].additive
                     ? request.app === "pi"
                       ? t("deeplink.enableInPiAfterImport")
                       : t("deeplink.addToAppAfterImport", {
@@ -822,7 +825,11 @@ export function DeepLinkImportDialog() {
                 />
               </div>
               {activateAfterImport &&
-                !(request.app && isAdditiveAppId(request.app)) && (
+                !(
+                  request.app &&
+                  request.app in APP_SPECS &&
+                  APP_SPECS[request.app as keyof typeof APP_SPECS].additive
+                ) && (
                   <div className="text-warning-text text-sm flex items-start gap-2">
                     <span aria-hidden="true">⚠️</span>
                     <span>{t("deeplink.providerEnabledWarning")}</span>

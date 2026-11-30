@@ -2,6 +2,7 @@
 //!
 //! 提供键值对形式的通用设置存储。
 
+use crate::app_config::AppType;
 use crate::database::{lock_conn, Database};
 use crate::error::AppError;
 use rusqlite::params;
@@ -9,15 +10,31 @@ use rusqlite::params;
 impl Database {
     const LEGACY_COMMON_CONFIG_MIGRATED_KEY: &'static str = "common_config_legacy_migrated_v1";
 
-    fn config_snippet_cleared_key(app_type: &str) -> String {
+    fn config_snippet_cleared_key(app_type: &AppType) -> String {
         format!("common_config_{app_type}_cleared")
     }
 
     /// 获取设置值
     pub fn get_setting(&self, key: &str) -> Result<Option<String>, AppError> {
+        if matches!(
+            key,
+            "rectifier_config"
+                | "optimizer_config"
+                | "copilot_optimizer_config"
+                | "privacy_filter_config"
+        ) {
+            return self
+                .read_cache
+                .settings
+                .get_or_load(key, || self.get_setting_uncached(key));
+        }
+        self.get_setting_uncached(key)
+    }
+
+    fn get_setting_uncached(&self, key: &str) -> Result<Option<String>, AppError> {
         let conn = lock_conn!(self.conn);
         let mut stmt = conn
-            .prepare("SELECT value FROM settings WHERE key = ?1")
+            .prepare_cached("SELECT value FROM settings WHERE key = ?1")
             .map_err(|e| AppError::Database(e.to_string()))?;
 
         let mut rows = stmt
@@ -59,12 +76,12 @@ impl Database {
     // --- 通用配置片段 (Common Config Snippet) ---
 
     /// 获取通用配置片段
-    pub fn get_config_snippet(&self, app_type: &str) -> Result<Option<String>, AppError> {
+    pub fn get_config_snippet(&self, app_type: &AppType) -> Result<Option<String>, AppError> {
         self.get_setting(&format!("common_config_{app_type}"))
     }
 
     /// 检查通用配置片段是否被用户显式清空
-    pub fn is_config_snippet_cleared(&self, app_type: &str) -> Result<bool, AppError> {
+    pub fn is_config_snippet_cleared(&self, app_type: &AppType) -> Result<bool, AppError> {
         Ok(self
             .get_setting(&Self::config_snippet_cleared_key(app_type))?
             .as_deref()
@@ -74,7 +91,7 @@ impl Database {
     /// 设置通用配置片段是否被显式清空
     pub fn set_config_snippet_cleared(
         &self,
-        app_type: &str,
+        app_type: &AppType,
         cleared: bool,
     ) -> Result<(), AppError> {
         let key = Self::config_snippet_cleared_key(app_type);
@@ -89,7 +106,7 @@ impl Database {
     }
 
     /// 当前是否允许从 live 配置自动抽取通用配置片段
-    pub fn should_auto_extract_config_snippet(&self, app_type: &str) -> Result<bool, AppError> {
+    pub fn should_auto_extract_config_snippet(&self, app_type: &AppType) -> Result<bool, AppError> {
         Ok(self.get_config_snippet(app_type)?.is_none()
             && !self.is_config_snippet_cleared(app_type)?)
     }
@@ -120,7 +137,7 @@ impl Database {
     /// 设置通用配置片段
     pub fn set_config_snippet(
         &self,
-        app_type: &str,
+        app_type: &AppType,
         snippet: Option<String>,
     ) -> Result<(), AppError> {
         let key = format!("common_config_{app_type}");
@@ -301,6 +318,31 @@ impl Database {
         self.set_setting("optimizer_config", &json)
     }
 
+    // --- 隐私过滤器配置 ---
+
+    /// 获取隐私过滤器配置
+    ///
+    /// 返回配置，如果不存在则返回默认值（默认关闭）
+    pub fn get_privacy_filter_config(
+        &self,
+    ) -> Result<crate::proxy::types::PrivacyFilterConfig, AppError> {
+        match self.get_setting("privacy_filter_config")? {
+            Some(json) => serde_json::from_str(&json)
+                .map_err(|e| AppError::Database(format!("解析隐私过滤器配置失败: {e}"))),
+            None => Ok(crate::proxy::types::PrivacyFilterConfig::default()),
+        }
+    }
+
+    /// 更新隐私过滤器配置
+    pub fn set_privacy_filter_config(
+        &self,
+        config: &crate::proxy::types::PrivacyFilterConfig,
+    ) -> Result<(), AppError> {
+        let json = serde_json::to_string(config)
+            .map_err(|e| AppError::Database(format!("序列化隐私过滤器配置失败: {e}")))?;
+        self.set_setting("privacy_filter_config", &json)
+    }
+
     // --- Copilot 优化器配置 ---
 
     /// 获取 Copilot 优化器配置
@@ -314,16 +356,6 @@ impl Database {
                 .map_err(|e| AppError::Database(format!("解析 Copilot 优化器配置失败: {e}"))),
             None => Ok(crate::proxy::types::CopilotOptimizerConfig::default()),
         }
-    }
-
-    /// 更新 Copilot 优化器配置
-    pub fn set_copilot_optimizer_config(
-        &self,
-        config: &crate::proxy::types::CopilotOptimizerConfig,
-    ) -> Result<(), AppError> {
-        let json = serde_json::to_string(config)
-            .map_err(|e| AppError::Database(format!("序列化 Copilot 优化器配置失败: {e}")))?;
-        self.set_setting("copilot_optimizer_config", &json)
     }
 
     // --- 日志配置 ---

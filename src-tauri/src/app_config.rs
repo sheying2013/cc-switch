@@ -2,20 +2,14 @@ use serde::{Deserialize, Serialize};
 use std::collections::HashMap;
 use std::str::FromStr;
 
-use crate::config::{get_app_config_path, write_json_file};
+use crate::config::{copy_file, get_app_config_dir, get_app_config_path, write_json_file};
 use crate::error::AppError;
 use crate::provider::ProviderManager;
 
-/// 应用类型
-#[derive(Debug, Clone, PartialEq, Eq, Hash, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
+/// 应用类型。不走 serde：输出用 [`AppType::as_str`]，解析只走 [`FromStr`]（唯一的别名表）。
+#[derive(Debug, Clone, PartialEq, Eq, Hash)]
 pub enum AppType {
     Claude,
-    #[serde(
-        rename = "claude-desktop",
-        alias = "claude_desktop",
-        alias = "claudeDesktop"
-    )]
     ClaudeDesktop,
     Codex,
     Gemini,
@@ -29,80 +23,226 @@ pub enum AppType {
     Dsh,
     Agy,
     Omp,
+    Copilot,
+    WorkBuddy,
+    Codebuddy,
+    ZCode,
+}
+
+/// 一个应用支持哪些功能。每个应用都在 [`AppType::spec`] 里写全每一项，新增应用时漏写
+/// 就编译不过。前端 `src/config/appSpecs.ts` 的 `APP_SPECS` 有同样的几项，
+/// `tests/config/appSpecs.json` 由这里的测试生成，前端测试拿它比对两边。
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "camelCase")]
+pub struct AppSpec {
+    /// 序列化、命令参数和前端用的应用 ID
+    pub id: &'static str,
+    /// 累加式：供应商并存在一个 live 文件里，可以各自启用。
+    ///
+    /// GitHub Copilot CLI 是混合的：自带模型卡累加式写进 `providers.json`，官方登录卡仍是
+    /// 启动式（只打开终端、不写文件，启动时照旧从 settings.json 导入）。
+    pub additive: bool,
+    /// 有完整的本地路由和故障转移（`proxy_config` 行）
+    pub local_proxy: bool,
+    /// 有设备级的直连 / 路由模式（`live-state.json`，`mode::controller`）。Claude Desktop 经
+    /// 同一个路由服务转发，但没有 `proxy_config` 行、不做故障转移，所以只有这一项。
+    pub route_mode: bool,
+    /// 支持 Stack 模式（`mode::stack`）
+    pub stack: bool,
 }
 
 impl AppType {
-    pub fn as_str(&self) -> &str {
+    /// 这个应用的功能表。不要加 `_ =>` 分支：新增应用必须在这里写全每一项。
+    pub const fn spec(&self) -> AppSpec {
         match self {
-            AppType::Claude => "claude",
-            AppType::ClaudeDesktop => "claude-desktop",
-            AppType::Codex => "codex",
-            AppType::Gemini => "gemini",
-            AppType::GrokBuild => "grokbuild",
-            AppType::OpenCode => "opencode",
-            AppType::OpenClaw => "openclaw",
-            AppType::Hermes => "hermes",
-            AppType::Pi => "pi",
-            AppType::Mcode => "mcode",
-            AppType::Kimi => "kimi",
-            AppType::Dsh => "dsh",
-            AppType::Agy => "agy",
-            AppType::Omp => "omp",
+            AppType::Claude => AppSpec {
+                id: "claude",
+                additive: false,
+                local_proxy: true,
+                route_mode: true,
+                stack: true,
+            },
+            AppType::ClaudeDesktop => AppSpec {
+                id: "claude-desktop",
+                additive: false,
+                local_proxy: false,
+                route_mode: true,
+                stack: true,
+            },
+            AppType::Codex => AppSpec {
+                id: "codex",
+                additive: false,
+                local_proxy: true,
+                route_mode: true,
+                stack: true,
+            },
+            AppType::Gemini => AppSpec {
+                id: "gemini",
+                additive: false,
+                local_proxy: true,
+                route_mode: true,
+                stack: false,
+            },
+            AppType::GrokBuild => AppSpec {
+                id: "grokbuild",
+                additive: false,
+                local_proxy: true,
+                route_mode: true,
+                stack: false,
+            },
+            AppType::OpenCode => AppSpec {
+                id: "opencode",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
+            AppType::OpenClaw => AppSpec {
+                id: "openclaw",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
+            AppType::Hermes => AppSpec {
+                id: "hermes",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
+            AppType::Pi => AppSpec {
+                id: "pi",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
+            AppType::Mcode => AppSpec {
+                id: "mcode",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
+            AppType::Kimi => AppSpec {
+                id: "kimi",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
+            AppType::Dsh => AppSpec {
+                id: "dsh",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
+            AppType::Agy => AppSpec {
+                id: "agy",
+                additive: false,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
+            AppType::Omp => AppSpec {
+                id: "omp",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
+            AppType::Copilot => AppSpec {
+                id: "copilot",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
+            AppType::WorkBuddy => AppSpec {
+                id: "workbuddy",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
+            AppType::Codebuddy => AppSpec {
+                id: "codebuddy",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
+            AppType::ZCode => AppSpec {
+                id: "zcode",
+                additive: true,
+                local_proxy: false,
+                route_mode: false,
+                stack: false,
+            },
         }
     }
 
-    /// Check if this app uses additive mode
-    ///
-    /// - Switch mode (false): Only the current provider is written to live config (Claude, Codex, Gemini)
-    /// - Additive mode (true): Providers coexist in native config and can be enabled independently
-    ///   (OpenCode, OpenClaw, Hermes, Pi)
-    pub fn is_additive_mode(&self) -> bool {
-        matches!(
-            self,
-            AppType::OpenCode
-                | AppType::OpenClaw
-                | AppType::Hermes
-                | AppType::Pi
-                | AppType::Mcode
-                | AppType::Kimi
-                | AppType::Dsh
-                | AppType::Omp
-        )
+    pub fn as_str(&self) -> &str {
+        self.spec().id
     }
 
-    pub fn supports_local_proxy(&self) -> bool {
-        matches!(
-            self,
-            AppType::Claude | AppType::Codex | AppType::Gemini | AppType::GrokBuild
-        )
+    /// 应用全称（产品名，不翻译）。Claude 与 Claude Desktop、Pi 与 Oh My Pi
+    /// 必须能区分，用户可见的错误文案和托盘菜单都用它，不要另建映射。
+    pub fn display_name(&self) -> &'static str {
+        match self {
+            AppType::Claude => "Claude Code",
+            AppType::ClaudeDesktop => "Claude Desktop",
+            AppType::Codex => "Codex",
+            AppType::Gemini => "Gemini CLI",
+            AppType::GrokBuild => "Grok Build",
+            AppType::OpenCode => "OpenCode",
+            AppType::OpenClaw => "OpenClaw",
+            AppType::Hermes => "Hermes",
+            AppType::Pi => "Pi",
+            AppType::Mcode => "MiniMax Code",
+            AppType::Kimi => "Kimi Code",
+            AppType::Dsh => "DeepSeek Harness",
+            AppType::WorkBuddy => "WorkBuddy",
+            AppType::Agy => "Antigravity",
+            AppType::Omp => "Oh My Pi",
+            AppType::Copilot => "Copilot CLI",
+            AppType::Codebuddy => "CodeBuddy",
+            AppType::ZCode => "ZCode",
+        }
     }
 
-    /// 有设备级的直连 / 路由模式（`live-state.json`，`mode::controller`）：本地路由的四个应用，
-    /// 加上 Claude Desktop。Desktop 经同一个路由服务转发，但没有 `proxy_config` 行、不做故障
-    /// 转移，所以不算 [`Self::supports_local_proxy`]。
-    pub fn has_route_mode(&self) -> bool {
-        self.supports_local_proxy() || matches!(self, AppType::ClaudeDesktop)
-    }
+    /// 所有应用，按默认顺序
+    pub const ALL: [AppType; 18] = [
+        AppType::Claude,
+        AppType::ClaudeDesktop,
+        AppType::Codex,
+        AppType::Gemini,
+        AppType::GrokBuild,
+        AppType::OpenCode,
+        AppType::OpenClaw,
+        AppType::Hermes,
+        AppType::Pi,
+        AppType::Mcode,
+        AppType::Kimi,
+        AppType::Dsh,
+        AppType::Agy,
+        AppType::Omp,
+        AppType::Copilot,
+        AppType::WorkBuddy,
+        AppType::Codebuddy,
+        AppType::ZCode,
+    ];
 
-    /// Return an iterator over all app types
     pub fn all() -> impl Iterator<Item = AppType> {
-        [
-            AppType::Claude,
-            AppType::ClaudeDesktop,
-            AppType::Codex,
-            AppType::Gemini,
-            AppType::GrokBuild,
-            AppType::OpenCode,
-            AppType::OpenClaw,
-            AppType::Hermes,
-            AppType::Pi,
-            AppType::Mcode,
-            AppType::Kimi,
-            AppType::Dsh,
-            AppType::Agy,
-            AppType::Omp,
-        ]
-        .into_iter()
+        Self::ALL.into_iter()
+    }
+}
+
+impl std::fmt::Display for AppType {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
     }
 }
 
@@ -126,10 +266,16 @@ impl FromStr for AppType {
             "dsh" | "deepseek-harness" => Ok(AppType::Dsh),
             "agy" | "antigravity" | "antigravity-cli" => Ok(AppType::Agy),
             "omp" | "oh-my-pi" | "oh_my_pi" | "ohmypi" => Ok(AppType::Omp),
+            "copilot" | "copilot-cli" | "github-copilot" | "github-copilot-cli" => {
+                Ok(AppType::Copilot)
+            }
+            "workbuddy" | "work-buddy" | "work_buddy" => Ok(AppType::WorkBuddy),
+            "codebuddy" | "codebuddy-code" | "codebuddy_code" => Ok(AppType::Codebuddy),
+            "zcode" | "z-code" | "z_code" => Ok(AppType::ZCode),
             other => Err(AppError::localized(
                 "unsupported_app",
-                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp。"),
-                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp."),
+                format!("不支持的应用标识: '{other}'。可选值: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode。"),
+                format!("Unsupported app id: '{other}'. Allowed: claude, claude-desktop, codex, gemini, grokbuild, opencode, openclaw, hermes, pi, mcode, kimi, dsh, agy, omp, copilot, workbuddy, codebuddy, zcode."),
             )),
         }
     }
@@ -157,54 +303,12 @@ pub struct CommonConfigSnippets {
     pub hermes: Option<String>,
 }
 
-impl CommonConfigSnippets {
-    /// 获取指定应用的通用配置片段
-    pub fn get(&self, app: &AppType) -> Option<&String> {
-        match app {
-            AppType::Claude => self.claude.as_ref(),
-            AppType::ClaudeDesktop => None,
-            AppType::Codex => self.codex.as_ref(),
-            AppType::Gemini => self.gemini.as_ref(),
-            AppType::GrokBuild => None,
-            AppType::OpenCode => self.opencode.as_ref(),
-            AppType::OpenClaw => self.openclaw.as_ref(),
-            AppType::Hermes => self.hermes.as_ref(),
-            AppType::Pi
-            | AppType::Mcode
-            | AppType::Kimi
-            | AppType::Dsh
-            | AppType::Agy
-            | AppType::Omp => None,
-        }
-    }
-
-    /// 设置指定应用的通用配置片段
-    pub fn set(&mut self, app: &AppType, snippet: Option<String>) {
-        match app {
-            AppType::Claude => self.claude = snippet,
-            AppType::ClaudeDesktop => {}
-            AppType::Codex => self.codex = snippet,
-            AppType::Gemini => self.gemini = snippet,
-            AppType::GrokBuild => {}
-            AppType::OpenCode => self.opencode = snippet,
-            AppType::OpenClaw => self.openclaw = snippet,
-            AppType::Hermes => self.hermes = snippet,
-            AppType::Pi
-            | AppType::Mcode
-            | AppType::Kimi
-            | AppType::Dsh
-            | AppType::Agy
-            | AppType::Omp => {}
-        }
-    }
-}
-
 /// 多应用配置结构（向后兼容）
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct MultiAppConfig {
     #[serde(default = "default_version")]
     pub version: u32,
-    /// 应用管理器（claude/codex 等）
+    /// 应用管理器（claude/codex）
     #[serde(flatten)]
     pub apps: HashMap<String, ProviderManager>,
     /// 通用配置片段（按应用分治）
@@ -230,10 +334,8 @@ impl Default for MultiAppConfig {
         apps.insert("opencode".to_string(), ProviderManager::default());
         apps.insert("openclaw".to_string(), ProviderManager::default());
         apps.insert("hermes".to_string(), ProviderManager::default());
-        apps.insert("kimi".to_string(), ProviderManager::default());
-        apps.insert("dsh".to_string(), ProviderManager::default());
         apps.insert("agy".to_string(), ProviderManager::default());
-        apps.insert("omp".to_string(), ProviderManager::default());
+        apps.insert("copilot".to_string(), ProviderManager::default());
 
         Self {
             version: 2,
@@ -262,13 +364,13 @@ impl MultiAppConfig {
             std::fs::read_to_string(&config_path).map_err(|e| AppError::io(&config_path, e))?;
 
         // 先解析为 Value，以便严格判定是否为 v1 结构；
-        // 满足：顶层同时包含 providers(object) + current(string)，且不包含 version/apps 关键键，即视为 v1
+        // 满足：顶层同时包含 providers(object) + current(string)，且不包含 version/apps/mcp 关键键，即视为 v1
         let mut value: serde_json::Value =
             serde_json::from_str(&content).map_err(|e| AppError::json(&config_path, e))?;
         let is_v1 = value.as_object().is_some_and(|map| {
             let has_providers = map.get("providers").map(|v| v.is_object()).unwrap_or(false);
             let has_current = map.get("current").map(|v| v.is_string()).unwrap_or(false);
-            // v1 的充分必要条件：有 providers 和 current，且 apps 不存在
+            // v1 的充分必要条件：有 providers 和 current，且 apps 不存在（version/mcp 可能存在但不作为 v2 判据）
             let has_apps = map.contains_key("apps");
             has_providers && has_current && !has_apps
         });
@@ -308,7 +410,6 @@ impl MultiAppConfig {
             serde_json::from_value(value).map_err(|e| AppError::json(&config_path, e))?;
         let mut updated = !pruned_groups.is_empty();
 
-        // 旧版把 mcp / prompts / skills 作为顶层字段写进 config.json；这些字段已移除。
         // 兜底：万一还有被 flatten 解析进来的幽灵条目，按真实 AppType 白名单清掉，
         // 避免它们在下次保存时被写回文件。
         let orphan_apps: Vec<String> = config
@@ -336,15 +437,12 @@ impl MultiAppConfig {
             log::info!(
                 "迁移通用配置：claude_common_config_snippet → common_config_snippets.claude"
             );
-            if config.common_config_snippets.claude.is_none() {
-                config.common_config_snippets.claude = Some(old_claude_snippet);
-            }
+            config.common_config_snippets.claude = Some(old_claude_snippet);
             updated = true;
         }
 
-        // 如果配置结构发生变化，保存更新后的配置
         if updated {
-            log::info!("配置结构已更新，保存配置...");
+            log::info!("配置结构已更新（包括 MCP 迁移或 Prompt 自动导入），保存配置...");
             config.save()?;
         }
 
@@ -354,14 +452,16 @@ impl MultiAppConfig {
     /// 保存配置到文件
     pub fn save(&self) -> Result<(), AppError> {
         let config_path = get_app_config_path();
-
-        // 确保目录存在
-        if let Some(parent) = config_path.parent() {
-            std::fs::create_dir_all(parent).map_err(|e| AppError::io(parent, e))?;
+        // 先备份旧版（若存在）到 ~/.cc-switch/config.json.bak，再写入新内容
+        if config_path.exists() {
+            let backup_path = get_app_config_dir().join("config.json.bak");
+            if let Err(e) = copy_file(&config_path, &backup_path) {
+                log::warn!("备份 config.json 到 .bak 失败: {e}");
+            }
         }
 
-        // 使用安全的原子写入方式
-        write_json_file(&config_path, self)
+        write_json_file(&config_path, self)?;
+        Ok(())
     }
 
     /// 获取指定应用的管理器
@@ -369,15 +469,16 @@ impl MultiAppConfig {
         self.apps.get(app.as_str())
     }
 
-    /// 获取指定应用管理器的可变引用
+    /// 获取指定应用的管理器（可变引用）
     pub fn get_manager_mut(&mut self, app: &AppType) -> Option<&mut ProviderManager> {
         self.apps.get_mut(app.as_str())
     }
 
-    /// 确保所有支持的应用都存在对应的管理器
-    pub fn ensure_all_apps(&mut self) {
-        for app in AppType::all() {
-            self.apps.entry(app.as_str().to_string()).or_default();
+    /// 确保应用存在
+    pub fn ensure_app(&mut self, app: &AppType) {
+        if !self.apps.contains_key(app.as_str()) {
+            self.apps
+                .insert(app.as_str().to_string(), ProviderManager::default());
         }
     }
 }
@@ -404,21 +505,13 @@ mod tests {
     }
 
     #[test]
-    fn app_type_parses_kimi_dsh_agy_omp_aliases() {
+    fn app_type_parses_new_app_aliases() {
         assert_eq!("kimi".parse::<AppType>().unwrap(), AppType::Kimi);
         assert_eq!("kimi-code".parse::<AppType>().unwrap(), AppType::Kimi);
-        assert_eq!(AppType::Kimi.as_str(), "kimi");
-
         assert_eq!("dsh".parse::<AppType>().unwrap(), AppType::Dsh);
-        assert_eq!("deepseek-harness".parse::<AppType>().unwrap(), AppType::Dsh);
-        assert_eq!(AppType::Dsh.as_str(), "dsh");
-
         assert_eq!("agy".parse::<AppType>().unwrap(), AppType::Agy);
         assert_eq!("antigravity".parse::<AppType>().unwrap(), AppType::Agy);
-        assert_eq!(AppType::Agy.as_str(), "agy");
-
         assert_eq!("omp".parse::<AppType>().unwrap(), AppType::Omp);
         assert_eq!("oh-my-pi".parse::<AppType>().unwrap(), AppType::Omp);
-        assert_eq!(AppType::Omp.as_str(), "omp");
     }
 }

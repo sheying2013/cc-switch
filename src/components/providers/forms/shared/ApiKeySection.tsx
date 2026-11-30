@@ -1,3 +1,4 @@
+import type { ReactNode } from "react";
 import { useTranslation } from "react-i18next";
 import ApiKeyInput from "../ApiKeyInput";
 import type { ProviderCategory } from "@/types";
@@ -17,6 +18,8 @@ interface ApiKeySectionProps {
   disabled?: boolean;
   /** 保存时会校验 Key 非空的表单才传；官方 / 云厂商 / 禁用时不标星 */
   required?: boolean;
+  /** 输入框下方的说明 */
+  hint?: ReactNode;
 }
 
 export function ApiKeySection({
@@ -30,6 +33,7 @@ export function ApiKeySection({
   placeholder,
   disabled,
   required = false,
+  hint,
 }: ApiKeySectionProps) {
   const { t } = useTranslation();
 
@@ -77,6 +81,7 @@ export function ApiKeySection({
           </a>
         ) : null
       }
+      hint={hint || undefined}
     />
   );
 }

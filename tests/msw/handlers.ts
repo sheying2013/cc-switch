@@ -9,8 +9,10 @@ import {
   getLiveProviderIds,
   getSessionMessages,
   getProviders,
+  getWorkBuddyModelOwners,
   listProviders,
   listSessions,
+  searchSessionContent,
   resetProviderState,
   setCurrentProviderId,
   ackPendingDeepLink,
@@ -46,6 +48,33 @@ const withJson = async <T>(request: Request): Promise<T> => {
 const success = <T>(payload: T) => HttpResponse.json(payload as any);
 
 export const handlers = [
+  // 上游新增的只读命令：测试里给稳定的默认值
+  http.post(`${TAURI_ENDPOINT}/get_codex_sessions_disk_usage`, () =>
+    success({ bytes: 0, sessions: 0 }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_codex_session_compression`, () =>
+    success({ enabled: false }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_hermes_model_config`, () => success(null)),
+  http.post(`${TAURI_ENDPOINT}/workbuddy_account_live_state`, () =>
+    success(null),
+  ),
+  http.post(`${TAURI_ENDPOINT}/workbuddy_account_quota`, () => success(null)),
+  http.post(`${TAURI_ENDPOINT}/codebuddy_account_live`, () => success(null)),
+  http.post(`${TAURI_ENDPOINT}/dsh_account_status`, () => success(null)),
+  http.post(`${TAURI_ENDPOINT}/get_proxy_config_for_app`, () => success(null)),
+  http.post(`${TAURI_ENDPOINT}/get_current_omo_slim_provider_id`, () =>
+    success(null),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_current_omo_provider_id`, () =>
+    success(null),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_openclaw_env`, () => success(null)),
+  http.post(`${TAURI_ENDPOINT}/get_claude_default_plan`, () => success(null)),
+  http.post(`${TAURI_ENDPOINT}/get_privacy_filter_config`, () =>
+    success({ enabled: false, rules: [] }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/set_privacy_filter_config`, () => success(null)),
   http.post(`${TAURI_ENDPOINT}/fetch_models_dev`, () =>
     success(JSON.stringify({})),
   ),
@@ -55,6 +84,13 @@ export const handlers = [
     const { app } = await withJson<{ app: AppId }>(request);
     return success(getProviders(app));
   }),
+
+  http.post(`${TAURI_ENDPOINT}/get_unreadable_providers`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/get_unreadable_mcp_servers`, () => success([])),
+
+  http.post(`${TAURI_ENDPOINT}/workbuddy_model_owners`, () =>
+    success(getWorkBuddyModelOwners()),
+  ),
 
   http.post(`${TAURI_ENDPOINT}/get_current_provider`, async ({ request }) => {
     const { app } = await withJson<{ app: AppId }>(request);
@@ -172,6 +208,28 @@ export const handlers = [
 
   http.post(`${TAURI_ENDPOINT}/list_sessions`, () => success(listSessions())),
 
+  http.post(`${TAURI_ENDPOINT}/sync_session_index`, () => {
+    const total = listSessions().length;
+    return success({ running: false, processed: total, total });
+  }),
+
+  http.post(`${TAURI_ENDPOINT}/search_session_content`, async ({ request }) => {
+    const { query, providerIds } = await withJson<{
+      query: string;
+      providerIds?: string[];
+    }>(request);
+    const total = listSessions().length;
+    return success({
+      hits: searchSessionContent(query, providerIds),
+      status: { running: false, processed: total, total },
+    });
+  }),
+
+  http.post(`${TAURI_ENDPOINT}/cancel_session_content_search`, () =>
+    success(null),
+  ),
+  http.post(`${TAURI_ENDPOINT}/clear_session_index`, () => success(true)),
+
   http.post(`${TAURI_ENDPOINT}/get_session_messages`, async ({ request }) => {
     const { providerId, sourcePath } = await withJson<{
       providerId: string;
@@ -220,6 +278,11 @@ export const handlers = [
   http.post(`${TAURI_ENDPOINT}/restart_app`, () => success(true)),
 
   http.post(`${TAURI_ENDPOINT}/get_settings`, () => success(getSettings())),
+  http.post(`${TAURI_ENDPOINT}/get_copilot_vscode_targets`, () => success([])),
+  http.post(`${TAURI_ENDPOINT}/sync_copilot_vscode`, () => success(null)),
+  http.post(`${TAURI_ENDPOINT}/get_copilot_vscode_sync_status`, () =>
+    success({ pending: false, error: null }),
+  ),
 
   http.post(`${TAURI_ENDPOINT}/check_env_conflicts`, () => success([])),
 
@@ -265,18 +328,6 @@ export const handlers = [
   }),
 
   http.post(`${TAURI_ENDPOINT}/is_portable_mode`, () => success(false)),
-
-  http.post(
-    `${TAURI_ENDPOINT}/select_config_directory`,
-    async ({ request }) => {
-      const { defaultPath, default_path } = await withJson<{
-        defaultPath?: string;
-        default_path?: string;
-      }>(request);
-      const initial = defaultPath ?? default_path;
-      return success(initial ? `${initial}/picked` : "/mock/selected-dir");
-    },
-  ),
 
   http.post(`${TAURI_ENDPOINT}/pick_directory`, async ({ request }) => {
     const { defaultPath, default_path } = await withJson<{
@@ -348,8 +399,6 @@ export const handlers = [
     }),
   ),
 
-  http.post(`${TAURI_ENDPOINT}/get_direct_provider`, () => success(null)),
-
   http.post(`${TAURI_ENDPOINT}/get_proxy_stack`, () =>
     success({ active: false, members: [] }),
   ),
@@ -377,8 +426,6 @@ export const handlers = [
     }),
   ),
 
-  http.post(`${TAURI_ENDPOINT}/is_live_takeover_active`, () => success(false)),
-
   // Failover / circuit breaker defaults
   http.post(`${TAURI_ENDPOINT}/get_auto_failover_enabled`, () =>
     success(false),
@@ -401,28 +448,11 @@ export const handlers = [
   ),
   http.post(`${TAURI_ENDPOINT}/take_tray_navigation`, () => success(null)),
   http.post(`${TAURI_ENDPOINT}/tray_app_page_seen`, () => success(null)),
-  http.post(`${TAURI_ENDPOINT}/get_available_providers_for_failover`, () =>
-    success([]),
-  ),
   http.post(`${TAURI_ENDPOINT}/add_to_failover_queue`, () => success(true)),
   http.post(`${TAURI_ENDPOINT}/remove_from_failover_queue`, () =>
     success(true),
   ),
-  http.post(`${TAURI_ENDPOINT}/reorder_failover_queue`, () => success(true)),
-  http.post(`${TAURI_ENDPOINT}/set_failover_item_enabled`, () => success(true)),
 
-  http.post(`${TAURI_ENDPOINT}/get_circuit_breaker_config`, () =>
-    success({
-      failureThreshold: 3,
-      successThreshold: 2,
-      timeoutSeconds: 60,
-      errorRateThreshold: 50,
-      minRequests: 5,
-    }),
-  ),
-  http.post(`${TAURI_ENDPOINT}/update_circuit_breaker_config`, () =>
-    success(true),
-  ),
   http.post(`${TAURI_ENDPOINT}/get_provider_health`, () =>
     success({
       provider_id: "mock-provider",
@@ -435,8 +465,6 @@ export const handlers = [
       updated_at: new Date().toISOString(),
     }),
   ),
-  http.post(`${TAURI_ENDPOINT}/reset_circuit_breaker`, () => success(true)),
-  http.post(`${TAURI_ENDPOINT}/get_circuit_breaker_stats`, () => success(null)),
 
   // 侧栏：今日花费、授权中心提醒；「应用」页：Claude Desktop 接入状态
   http.post(`${TAURI_ENDPOINT}/get_usage_summary`, () =>
@@ -494,6 +522,15 @@ export const handlers = [
       staleRawModels: false,
       missingRouteMappings: false,
       gatewayTokenConfigured: false,
+    }),
+  ),
+  http.post(`${TAURI_ENDPOINT}/get_agy_desktop_status`, () =>
+    success({
+      supported: true,
+      installed: false,
+      version: null,
+      installPath: null,
+      dataDirExists: false,
     }),
   ),
   http.post(`${TAURI_ENDPOINT}/get_hermes_memory`, async ({ request }) => {
