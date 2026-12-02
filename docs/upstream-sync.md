@@ -96,6 +96,12 @@ path=src-tauri/src/mcp/**     # 一行一个路径或 glob
 
 改完先跑 `scripts/upstream-sync.sh --dry-run` 看解析结果。
 
+## 出站代理定制的行为验收
+
+传输层、连接池或供应商表单发生上游改动时，还必须按
+[出站代理代码说明与回归验证](outbound-proxy-code-overview-zh.md) 执行协议与选路测试。
+`outbound-transport-customizations` 保护冲突内容；仅编译通过或看到 CONNECT 200 均不算代理可用。
+
 ## 已知边界
 
 - **不编译验证。** 流水线只保证「代码结构与本仓库的删减一致」，不保证编译通过。

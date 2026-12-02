@@ -1809,7 +1809,7 @@ fn children_of(menu: &[TrayEntry], app: &AppType) -> Vec<TrayEntry> {
 }
 
 #[test]
-fn top_level_order_is_open_apps_lightweight_website_quit() {
+fn top_level_order_is_open_apps_lightweight_quit_without_website() {
     let apps = [
         snapshot(
             AppType::Claude,
@@ -1829,12 +1829,11 @@ fn top_level_order_is_open_apps_lightweight_website_quit() {
             "---",
             "轻量模式",
             "---",
-            "打开官方网站",
             "退出 CC Switch",
         ]
     );
     assert!(matches!(&menu[3], TrayEntry::Item { id, .. } if id == "nav:add:grokbuild"));
-    assert!(matches!(&menu[8], TrayEntry::Item { id, .. } if id == "quit"));
+    assert!(matches!(&menu[7], TrayEntry::Item { id, .. } if id == "quit"));
 }
 
 #[test]
@@ -2240,7 +2239,7 @@ fn quit_says_the_routing_service_stops_only_while_it_is_in_use() {
 
 #[test]
 fn tooltip_names_the_first_problem_and_is_plain_otherwise() {
-    assert_eq!(tray_tooltip(&zh(), &[]), "CC Switch");
+    assert_eq!(tray_tooltip(&zh(), &[]), "cc switch live");
     let problems = [
         TrayProblem::ServiceDown { port: 15721 },
         TrayProblem::SwitchFailed {

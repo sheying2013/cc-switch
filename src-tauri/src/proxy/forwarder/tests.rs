@@ -461,6 +461,244 @@ async fn copilot_auto_forwarding_pairs_model_and_session_and_recovers_from_401s(
     server.abort();
 }
 
+#[tokio::test]
+#[serial_test::serial]
+async fn outbound_proxy_selection_covers_global_provider_and_chain_on_both_header_paths() {
+    use crate::proxy::hyper_client::transport_tests::{Protocol, TestProxy};
+    use crate::proxy::upstream_pool::test_support::{Reply, TestServer};
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    struct Restore(Option<String>, bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            crate::proxy::http_client::apply_proxy(self.0.as_deref()).unwrap();
+            crate::proxy::http_client::set_proxy_chaining(self.1);
+        }
+    }
+    let _restore = Restore(
+        crate::proxy::http_client::get_current_proxy_url(),
+        crate::proxy::http_client::get_proxy_chaining(),
+    );
+    let forwarder = test_forwarder(Duration::from_secs(3), Duration::from_secs(3));
+    // A fake domain prevents an accidental direct path from passing the test.
+    // Test proxies map it to the loopback-only upstream without external traffic.
+    for preserve in [false, true] {
+        for (has_global, has_provider, chaining) in [
+            (true, false, false),
+            (false, true, false),
+            (true, true, false),
+            (true, true, true),
+        ] {
+            let upstream = TestServer::start(|_| Reply::fixed(b"selected route".to_vec())).await;
+            let global = TestProxy::start(Protocol::Http, None).await;
+            let provider = TestProxy::start(Protocol::Socks, Some(("user@corp", "p:ss"))).await;
+            crate::proxy::http_client::apply_proxy(has_global.then_some(global.url.as_str()))
+                .unwrap();
+            crate::proxy::http_client::set_proxy_chaining(chaining);
+            let mut extensions = http::Extensions::new();
+            if preserve {
+                extensions.insert(crate::proxy::hyper_client::OriginalHeaderCases {
+                    cases: vec![("content-type".into(), b"Content-Type".to_vec())],
+                });
+            }
+            let url = format!("http://upstream.invalid:{}/v1/messages", upstream.port());
+            let response = forwarder
+                .send_upstream(
+                    &url,
+                    "local route regression",
+                    &http::Method::POST,
+                    http::HeaderMap::new(),
+                    &extensions,
+                    b"{}".to_vec(),
+                    false,
+                    preserve,
+                    None,
+                    has_provider.then_some(provider.url.as_str()),
+                )
+                .await
+                .unwrap();
+            assert_eq!(
+                response.bytes_with_limit(4096).await.unwrap().as_ref(),
+                b"selected route"
+            );
+            let mut checked = Provider::with_id(
+                "route-probe".into(),
+                "Probe".into(),
+                serde_json::json!({"env": {"ANTHROPIC_BASE_URL": url}}),
+                None,
+            );
+            checked.meta = has_provider.then(|| crate::provider::ProviderMeta {
+                outbound_proxy_url: Some(provider.url.clone()),
+                ..Default::default()
+            });
+            let check = crate::services::stream_check::StreamCheckService::check_with_retry(
+                &crate::app_config::AppType::Claude,
+                &checked,
+                &crate::services::stream_check::StreamCheckConfig {
+                    timeout_secs: 3,
+                    max_retries: 0,
+                    degraded_threshold_ms: 3000,
+                },
+                None,
+            )
+            .await
+            .unwrap();
+            assert!(
+                check.success,
+                "reachability check must use the selected route: {}",
+                check.message
+            );
+            assert_eq!(check.http_status, Some(200));
+            let global_targets = global.targets.lock().unwrap();
+            let provider_targets = provider.targets.lock().unwrap();
+            assert_eq!(
+                global_targets.len(),
+                usize::from(has_global && (!has_provider || chaining))
+            );
+            assert_eq!(provider_targets.len(), usize::from(has_provider));
+            assert_eq!(
+                upstream.requests().len(),
+                2,
+                "forwarding and probe both reached upstream"
+            );
+            if has_global && has_provider && chaining {
+                assert_eq!(
+                    global_targets[0].1,
+                    url::Url::parse(&provider.url).unwrap().port().unwrap()
+                );
+                assert_eq!(provider_targets[0].1, upstream.port());
+            }
+        }
+    }
+}
+
+/// Opt-in operator check: no credentials are stored in source and no user DB is
+/// opened. The provided proxy must carry every external request in this test.
+#[tokio::test]
+#[ignore = "requires CC_SWITCH_TEST_PROXY from the operator"]
+#[serial_test::serial]
+async fn live_outbound_proxy_checks_commands_clients_and_forwarder() {
+    use crate::proxy::hyper_client::transport_tests::{Protocol, TestProxy};
+    let _ = rustls::crypto::ring::default_provider().install_default();
+    let proxy = std::env::var("CC_SWITCH_TEST_PROXY").expect("set CC_SWITCH_TEST_PROXY");
+    struct Restore(Option<String>, bool);
+    impl Drop for Restore {
+        fn drop(&mut self) {
+            crate::proxy::http_client::apply_proxy(self.0.as_deref()).unwrap();
+            crate::proxy::http_client::set_proxy_chaining(self.1);
+        }
+    }
+    let _restore = Restore(
+        crate::proxy::http_client::get_current_proxy_url(),
+        crate::proxy::http_client::get_proxy_chaining(),
+    );
+    let global_probe = crate::commands::test_proxy_url(proxy.clone())
+        .await
+        .unwrap();
+    assert!(
+        global_probe.success,
+        "global probe failed: {:?}",
+        global_probe.error
+    );
+    println!(
+        "global connection-test command: OK ({} ms)",
+        global_probe.latency_ms
+    );
+    let provider_probe = crate::commands::test_outbound_proxy(None, proxy.clone())
+        .await
+        .unwrap();
+    assert!(
+        provider_probe.success,
+        "provider probe failed: {:?}",
+        provider_probe.error
+    );
+    println!(
+        "provider connection-test command: OK ({} ms)",
+        provider_probe.latency_ms
+    );
+    let forwarder = test_forwarder(Duration::from_secs(20), Duration::from_secs(20));
+    for global in [false, true] {
+        crate::proxy::http_client::apply_proxy(global.then_some(proxy.as_str())).unwrap();
+        crate::proxy::http_client::set_proxy_chaining(false);
+        for preserve in [false, true] {
+            let mut extensions = http::Extensions::new();
+            if preserve {
+                extensions.insert(crate::proxy::hyper_client::OriginalHeaderCases {
+                    cases: vec![("user-agent".into(), b"User-Agent".to_vec())],
+                });
+            }
+            let response = forwarder
+                .send_upstream(
+                    "https://www.gstatic.com/generate_204",
+                    "live proxy validation",
+                    &http::Method::GET,
+                    http::HeaderMap::new(),
+                    &extensions,
+                    Vec::new(),
+                    false,
+                    preserve,
+                    None,
+                    (!global).then_some(proxy.as_str()),
+                )
+                .await
+                .unwrap();
+            assert_eq!(response.status(), http::StatusCode::NO_CONTENT);
+            response.bytes_with_limit(4096).await.unwrap();
+            println!("forwarder global={global} preserve_headers={preserve}: HTTPS 204");
+        }
+    }
+    let auxiliary = crate::proxy::http_client::get()
+        .get("https://www.gstatic.com/generate_204")
+        .timeout(Duration::from_secs(20))
+        .send()
+        .await
+        .unwrap();
+    assert_eq!(auxiliary.status(), reqwest::StatusCode::NO_CONTENT);
+    println!("global auxiliary reqwest client: HTTPS 204");
+    let checked = Provider::with_id(
+        "live-route-check".into(),
+        "Probe".into(),
+        serde_json::json!({"env":{"ANTHROPIC_BASE_URL":"https://www.gstatic.com/generate_204"}}),
+        None,
+    );
+    let result = crate::services::stream_check::StreamCheckService::check_with_retry(
+        &crate::app_config::AppType::Claude,
+        &checked,
+        &crate::services::stream_check::StreamCheckConfig::default(),
+        None,
+    )
+    .await
+    .unwrap();
+    assert!(
+        result.success,
+        "provider card probe failed: {}",
+        result.message
+    );
+    assert_eq!(result.http_status, Some(204));
+    println!("provider-card reachability through global SOCKS5: HTTPS 204");
+    let front = TestProxy::start(Protocol::Http, None).await;
+    crate::proxy::http_client::apply_proxy(Some(&front.url)).unwrap();
+    crate::proxy::http_client::set_proxy_chaining(true);
+    let response = forwarder
+        .send_upstream(
+            "https://www.gstatic.com/generate_204",
+            "live chained proxy validation",
+            &http::Method::GET,
+            http::HeaderMap::new(),
+            &http::Extensions::new(),
+            Vec::new(),
+            false,
+            false,
+            None,
+            Some(&proxy),
+        )
+        .await
+        .unwrap();
+    assert_eq!(response.status(), http::StatusCode::NO_CONTENT);
+    response.bytes_with_limit(4096).await.unwrap();
+    assert_eq!(front.targets.lock().unwrap().len(), 1);
+    println!("global HTTP front -> real SOCKS5 provider -> HTTPS target: 204");
+}
+
 /// 流式请求在 hyper 路径上必须用 `streaming_first_byte_timeout` 等响应头，
 /// 不能沿用非流式超时：否则 Claude 供应商会卡到 10 分钟才触发故障转移。
 #[tokio::test]

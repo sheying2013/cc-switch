@@ -235,12 +235,23 @@ describe("WorkBuddyProviderForm", () => {
       <WorkBuddyProviderForm
         appId="workbuddy"
         providerId="deepseek"
-        initialData={{ name: "DeepSeek", settingsConfig: existing }}
+        initialData={{
+          name: "DeepSeek",
+          settingsConfig: existing,
+          meta: { outboundProxyUrl: "socks5h://old.example:1080" },
+        }}
         submitLabel="Save"
         onSubmit={submit}
         onCancel={() => {}}
       />,
     );
+    const proxy = document.querySelector<HTMLInputElement>(
+      'input[name="outboundProxyUrl"]',
+    )!;
+    expect(proxy.value).toBe("socks5h://old.example:1080");
+    fireEvent.change(proxy, {
+      target: { value: "socks5h://new.example:1080" },
+    });
     expect(screen.getByLabelText(/opencode.providerKey/)).toBeDisabled();
     fireEvent.change(screen.getByLabelText("opencode.modelName"), {
       target: { value: "Chat" },
@@ -249,6 +260,7 @@ describe("WorkBuddyProviderForm", () => {
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());
     const call = submit.mock.calls[0][0];
     expect(call.providerKey).toBe("deepseek");
+    expect(call.meta.outboundProxyUrl).toBe("socks5h://new.example:1080");
     expect(JSON.parse(call.settingsConfig)).toEqual({
       ...existing,
       models: [{ ...existing.models[0], name: "Chat" }],

@@ -79,12 +79,20 @@ describe("CodebuddyProviderForm", () => {
             temperature: 0.2,
             reasoning: { defaultEffort: "high" },
           },
+          meta: { outboundProxyUrl: "socks5h://old.example:1080" },
         }}
         submitLabel="Save"
         onSubmit={submit}
         onCancel={() => {}}
       />,
     );
+    const proxy = document.querySelector<HTMLInputElement>(
+      'input[name="outboundProxyUrl"]',
+    )!;
+    expect(proxy.value).toBe("socks5h://old.example:1080");
+    fireEvent.change(proxy, {
+      target: { value: "socks5h://new.example:1080" },
+    });
     expect(screen.getByLabelText("opencode.modelId")).toBeDisabled();
     expect(screen.getByLabelText("opencode.modelName")).toHaveValue("My Model");
     expect(
@@ -116,6 +124,7 @@ describe("CodebuddyProviderForm", () => {
     await waitFor(() => expect(submit).toHaveBeenCalledOnce());
     const values = submit.mock.calls[0][0];
     expect(values.providerKey).toBe("my-model");
+    expect(values.meta.outboundProxyUrl).toBe("socks5h://new.example:1080");
     expect(JSON.parse(values.settingsConfig)).toEqual({
       name: "Renamed",
       vendor: "OpenAI",

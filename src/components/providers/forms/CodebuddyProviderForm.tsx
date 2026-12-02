@@ -150,6 +150,7 @@ export function CodebuddyProviderForm({
     defaultValues: {
       name: initialData?.name ?? "",
       notes: initialData?.notes ?? "",
+      outboundProxyUrl: initialData?.meta?.outboundProxyUrl ?? "",
       websiteUrl: initialData?.websiteUrl ?? "",
       icon: initialData?.icon ?? "",
       iconColor: initialData?.iconColor ?? "",
@@ -310,6 +311,8 @@ export function CodebuddyProviderForm({
                 icon: identity.icon || "codebuddy",
                 meta: {
                   ...initialData?.meta,
+                  outboundProxyUrl:
+                    identity.outboundProxyUrl?.trim() || undefined,
                   authBinding: {
                     source: "managed_account",
                     authProvider: CODEBUDDY_OFFICIAL_AUTH_PROVIDER,
@@ -337,7 +340,11 @@ export function CodebuddyProviderForm({
             await onSubmit({
               ...identity,
               name: identity.name.trim(),
-              meta: initialData?.meta,
+              meta: {
+                ...initialData?.meta,
+                outboundProxyUrl:
+                  identity.outboundProxyUrl?.trim() || undefined,
+              },
               providerKey: isEdit ? providerId : trimmedId,
               presetCategory: category,
               settingsConfig: JSON.stringify(settings),

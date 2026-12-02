@@ -220,6 +220,22 @@ pub fn get_for_url(url: &str) -> Client {
     }
 }
 
+/// Select the terminal proxy and optional global front in wire order. Shared
+/// by forwarding and provider reachability checks so their routes cannot differ.
+pub(crate) fn outbound_proxies<'a>(
+    global: Option<&'a str>,
+    provider: Option<&'a str>,
+    chaining: bool,
+) -> (Option<&'a str>, Option<&'a str>) {
+    let provider = provider.map(str::trim).filter(|value| !value.is_empty());
+    match (global, provider) {
+        (Some(global), Some(provider)) if chaining => (Some(provider), Some(global)),
+        (_, Some(provider)) => (Some(provider), None),
+        (Some(global), None) => (Some(global), None),
+        (None, None) => (None, None),
+    }
+}
+
 /// 从同一份配置读取转发所需的代理 URL 和客户端。本机地址使用直连客户端。
 pub(crate) fn upstream_for_url(url: &str) -> (Option<String>, Client) {
     if is_loopback_url(url) {

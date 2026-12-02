@@ -193,6 +193,7 @@ export function WorkBuddyProviderForm({
     defaultValues: {
       name: initialData?.name ?? "",
       notes: initialData?.notes ?? "",
+      outboundProxyUrl: initialData?.meta?.outboundProxyUrl ?? "",
       websiteUrl: initialData?.websiteUrl ?? "",
       icon: initialData?.icon ?? "",
       iconColor: initialData?.iconColor ?? "",
@@ -436,6 +437,8 @@ export function WorkBuddyProviderForm({
                 name: identity.name.trim(),
                 meta: {
                   ...initialData?.meta,
+                  outboundProxyUrl:
+                    identity.outboundProxyUrl?.trim() || undefined,
                   authBinding: {
                     source: "managed_account",
                     authProvider: WORKBUDDY_ACCOUNT_AUTH_PROVIDER,
@@ -463,7 +466,11 @@ export function WorkBuddyProviderForm({
             await onSubmit({
               ...identity,
               name: identity.name.trim(),
-              meta: initialData?.meta,
+              meta: {
+                ...initialData?.meta,
+                outboundProxyUrl:
+                  identity.outboundProxyUrl?.trim() || undefined,
+              },
               providerKey: isEdit ? providerId : providerKey,
               presetCategory: category,
               settingsConfig: JSON.stringify(cleaned),

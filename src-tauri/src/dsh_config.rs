@@ -2498,11 +2498,11 @@ mod tests {
         assert!(!providers.contains_key("parked"));
         let text = read_text(&desktop).unwrap();
         assert!(text.starts_with(native));
-        assert_eq!(
-            mcp_entries_from(&text).unwrap(),
-            mcp_entries_from(&before_web).unwrap()
-        );
-        assert!(text.contains("native-node"));
+        // Only providers are managed here. Native MCP configuration stays in
+        // its original profile and is never projected into a newly seen one.
+        assert!(mcp_entries_from(&text).unwrap().is_empty());
+        assert!(!text.contains("native-node"));
+        assert_eq!(mcp_entries_from(&before_web).unwrap().len(), 1);
         assert_eq!(read_text(&web).unwrap(), before_web);
         assert_eq!(fs::read(credentials_path()).unwrap(), before_credentials);
 

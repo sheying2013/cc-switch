@@ -1,4 +1,4 @@
-import { fireEvent, screen } from "@testing-library/react";
+import { fireEvent, screen, waitFor } from "@testing-library/react";
 import { renderWithQueryClient as render } from "../utils/testQueryClient";
 import userEvent from "@testing-library/user-event";
 import { parse as parseToml } from "smol-toml";
@@ -33,6 +33,45 @@ vi.mock("@/components/JsonEditor", () => ({
 }));
 
 describe("GrokBuildProviderForm", () => {
+  it("loads, edits and clears the provider outbound proxy without losing other metadata", async () => {
+    const submit = vi.fn();
+    const { container } = render(
+      <GrokBuildProviderForm
+        providerId="proxy-relay"
+        submitLabel="Save"
+        onSubmit={submit}
+        onCancel={() => {}}
+        initialData={{
+          name: "Relay",
+          settingsConfig: {
+            config:
+              '[models]\ndefault = "grok-4.7"\n[model."grok-4.7"]\nmodel = "grok-4.7"\nbase_url = "https://relay.example/v1"\napi_key = "test"\n',
+          },
+          meta: {
+            outboundProxyUrl: "socks5h://old.example:1080",
+            billingMultiplier: "0.5",
+          },
+        }}
+      />,
+    );
+    const input = container.querySelector<HTMLInputElement>(
+      'input[name="outboundProxyUrl"]',
+    )!;
+    expect(input.value).toBe("socks5h://old.example:1080");
+    fireEvent.change(input, {
+      target: { value: " socks5h://new.example:1080 " },
+    });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledOnce());
+    expect(submit.mock.calls[0][0].meta).toMatchObject({
+      outboundProxyUrl: "socks5h://new.example:1080",
+      billingMultiplier: "0.5",
+    });
+    fireEvent.change(input, { target: { value: "" } });
+    fireEvent.click(screen.getByRole("button", { name: "Save" }));
+    await waitFor(() => expect(submit).toHaveBeenCalledTimes(2));
+    expect(submit.mock.calls[1][0].meta.outboundProxyUrl).toBeUndefined();
+  });
   it("offers curated Grok Build presets and applies one", async () => {
     const user = userEvent.setup();
     const { container } = render(

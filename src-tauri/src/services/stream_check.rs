@@ -152,12 +152,25 @@ impl StreamCheckService {
 
         // 探测不跟随重定向：3xx 本身就是 HTTP 响应，已证明可达。跟随反而会被
         // `/v1` ↔ `/v1/` 互跳之类的服务端配置拖进重定向循环，误判为不可达（#5747）。
-        let client =
-            crate::proxy::http_client::no_redirect_for_url(&base_url).map_err(AppError::Message)?;
         let timeout = std::time::Duration::from_secs(config.timeout_secs);
         let ua = Self::custom_user_agent(provider);
-
-        let result = Self::probe_reachability(&client, &base_url, timeout, ua).await;
+        let (global, _) = crate::proxy::http_client::upstream_for_url(&base_url);
+        let provider_proxy = provider
+            .meta
+            .as_ref()
+            .and_then(|meta| meta.outbound_proxy_url.as_deref());
+        let (proxy, front) = crate::proxy::http_client::outbound_proxies(
+            global.as_deref(),
+            provider_proxy,
+            crate::proxy::http_client::get_proxy_chaining(),
+        );
+        let result = if proxy.is_some() || front.is_some() {
+            Self::probe_outbound_route(&base_url, timeout, ua, proxy, front).await
+        } else {
+            let client = crate::proxy::http_client::no_redirect_for_url(&base_url)
+                .map_err(AppError::Message)?;
+            Self::probe_reachability(&client, &base_url, timeout, ua).await
+        };
         let response_time = start.elapsed().as_millis() as u64;
         Ok(Self::build_result(
             result,
@@ -285,6 +298,50 @@ impl StreamCheckService {
             Ok(resp) => Ok(resp.status().as_u16()),
             Err(e) => Err(Self::map_request_error(e)),
         }
+    }
+
+    /// Explicit proxy checks use exactly the forwarding transport and do not
+    /// follow redirects or send provider credentials. Any upstream HTTP status
+    /// still counts as reachable, unlike the dedicated proxy health probe.
+    async fn probe_outbound_route(
+        base_url: &str,
+        timeout: std::time::Duration,
+        custom_ua: Option<HeaderValue>,
+        proxy: Option<&str>,
+        front: Option<&str>,
+    ) -> Result<u16, ProbeFailure> {
+        let uri = base_url.trim().parse().map_err(|_| ProbeFailure {
+            message: "Invalid reachability URL".into(),
+            kind: None,
+        })?;
+        let mut headers = http::HeaderMap::new();
+        headers.insert("accept", HeaderValue::from_static("*/*"));
+        headers.insert("accept-encoding", HeaderValue::from_static("identity"));
+        headers.insert("connection", HeaderValue::from_static("close"));
+        if let Some(ua) = custom_ua {
+            headers.insert("user-agent", ua);
+        }
+        crate::proxy::hyper_client::send_request(
+            uri,
+            "provider reachability",
+            http::Method::GET,
+            headers,
+            http::Extensions::new(),
+            Vec::new(),
+            timeout,
+            proxy,
+            front,
+        )
+        .await
+        .map(|response| response.status().as_u16())
+        .map_err(|error| ProbeFailure {
+            kind: Some(if matches!(error, crate::proxy::ProxyError::Timeout(_)) {
+                NetworkErrorKind::Timeout
+            } else {
+                crate::proxy::error::classify_error_chain(&error)
+            }),
+            message: error.to_string(),
+        })
     }
 
     /// 将探测原始结果包装成 `StreamCheckResult`。

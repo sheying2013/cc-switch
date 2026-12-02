@@ -61,98 +61,79 @@ impl RequestForwarder {
         //   链式开启且两者都有 → 全局前置 → 供应商代理 → 目标
         //   否则只配了供应商代理 → 直接用供应商代理
         //   都没配 → 沿用全局代理（或直连）
-        let chaining_enabled = crate::proxy::http_client::get_proxy_chaining();
-        let provider_proxy = provider_proxy_url
-            .map(str::trim)
-            .filter(|value| !value.is_empty());
+        let (target_proxy_url, front_proxy_url) = crate::proxy::http_client::outbound_proxies(
+            global_proxy_url.as_deref(),
+            provider_proxy_url,
+            crate::proxy::http_client::get_proxy_chaining(),
+        );
 
-        let (front_proxy_url, target_proxy_url) =
-            match (global_proxy_url.as_deref(), provider_proxy) {
-                (Some(global), Some(provider)) if chaining_enabled => {
-                    (Some(global), Some(provider))
-                }
-                (_, Some(provider)) => (None, Some(provider)),
-                (Some(global), None) => (None, Some(global)),
-                (None, None) => (None, None),
-            };
-
-        // 出站代理统一走 hyper 路径：只有它能做 CONNECT 隧道与多级链式跳接
+        // Explicit routes always use the protocol-aware tunnel transport, whether
+        // HTTP(S), SOCKS5(H), a single proxy or a global -> provider chain.
         let has_proxy = front_proxy_url.is_some() || target_proxy_url.is_some();
 
-        // SOCKS5 代理不支持 CONNECT 隧道，需要用 reqwest
-        let is_socks_proxy = [front_proxy_url, target_proxy_url]
-            .into_iter()
-            .flatten()
-            .any(|u| u.starts_with("socks5"));
-
         // 发送请求
-        Ok(
-            if !has_proxy && (is_socks_proxy || !preserve_exact_header_case) {
-                // OpenAI / Copilot / Codex 类后端不依赖原始 header 大小写；走 reqwest
-                // 连接池，避免 raw TCP/TLS path 每次请求都重新握手。SOCKS5 也只能走 reqwest。
-                log::debug!(
-                "[Forwarder] Using pooled reqwest client (preserve_exact_header_case={preserve_exact_header_case}, socks_proxy={is_socks_proxy})"
+        Ok(if !has_proxy && !preserve_exact_header_case {
+            // OpenAI / Copilot / Codex 类后端不依赖原始 header 大小写；走 reqwest
+            // 连接池；有显式代理时不进入此分支，防止丢失供应商或前置配置。
+            log::debug!(
+                "[Forwarder] Using pooled reqwest client (preserve_exact_header_case={preserve_exact_header_case})"
             );
-                let mut request = client.request(method.clone(), url);
-                if request_is_streaming {
-                    // reqwest 的 timeout 是整请求超时；流式请求交给 response_processor
-                    // 的首包/静默期超时控制，避免长流被总时长误杀。
-                    // Only bound waiting for response headers here. Once headers arrive the
-                    // stream owns its first-chunk and idle windows; a short total reqwest
-                    // timeout would truncate otherwise healthy long completions.
-                    request = request.timeout(std::time::Duration::from_secs(24 * 60 * 60));
-                } else if deadline.is_some() || !self.non_streaming_timeout.is_zero() {
-                    request = request.timeout(send_timeout);
-                }
-                for (key, value) in &headers {
-                    request = request.header(key, value);
-                }
-                let send = request.body(body_bytes).send();
-                let send_result = if request_is_streaming {
-                    let header_deadline =
-                        effective_deadline.expect("streaming requests have a header deadline");
-                    tokio::time::timeout_at(header_deadline, send)
-                        .await
-                        .map_err(|_| {
-                            ProxyError::Timeout(format!(
-                                "流式响应首包超时: {}s（上游未返回响应头）",
-                                send_timeout.as_secs()
-                            ))
-                        })?
-                } else {
-                    send.await
-                };
-                let reqwest_resp = send_result.map_err(map_reqwest_send_error)?;
-                ProxyResponse::Reqwest(reqwest_resp)
+            let mut request = client.request(method.clone(), url);
+            if request_is_streaming {
+                // reqwest 的 timeout 是整请求超时；流式请求交给 response_processor
+                // 的首包/静默期超时控制，避免长流被总时长误杀。
+                // Only bound waiting for response headers here. Once headers arrive the
+                // stream owns its first-chunk and idle windows; a short total reqwest
+                // timeout would truncate otherwise healthy long completions.
+                request = request.timeout(std::time::Duration::from_secs(24 * 60 * 60));
+            } else if deadline.is_some() || !self.non_streaming_timeout.is_zero() {
+                request = request.timeout(send_timeout);
+            }
+            for (key, value) in &headers {
+                request = request.header(key, value);
+            }
+            let send = request.body(body_bytes).send();
+            let send_result = if request_is_streaming {
+                let header_deadline =
+                    effective_deadline.expect("streaming requests have a header deadline");
+                tokio::time::timeout_at(header_deadline, send)
+                    .await
+                    .map_err(|_| {
+                        ProxyError::Timeout(format!(
+                            "流式响应首包超时: {}s（上游未返回响应头）",
+                            send_timeout.as_secs()
+                        ))
+                    })?
             } else {
-                // HTTP 代理或直连：走 hyper raw write（保持 header 大小写）
-                // 如果有 HTTP 代理，hyper_client 会用 CONNECT 隧道穿过代理
-                let uri: http::Uri = url.parse().map_err(|e| {
-                    ProxyError::ForwardFailed(format!(
-                        "Invalid upstream URL ({target_for_log}): {e}"
-                    ))
-                })?;
-                let send = crate::proxy::hyper_client::send_request(
-                    uri,
-                    target_for_log,
-                    method.clone(),
-                    headers,
-                    extensions.clone(),
-                    body_bytes,
-                    send_timeout,
-                    front_proxy_url,
-                    target_proxy_url,
-                );
-                if let Some(deadline) = effective_deadline {
-                    tokio::time::timeout_at(deadline, send)
-                        .await
-                        .map_err(|_| {
-                            ProxyError::Timeout("Upstream response header deadline elapsed".into())
-                        })??
-                } else {
-                    send.await?
-                }
-            },
-        )
+                send.await
+            };
+            let reqwest_resp = send_result.map_err(map_reqwest_send_error)?;
+            ProxyResponse::Reqwest(reqwest_resp)
+        } else {
+            // Preserve header casing and the complete selected outbound route.
+            let uri: http::Uri = url.parse().map_err(|e| {
+                ProxyError::ForwardFailed(format!("Invalid upstream URL ({target_for_log}): {e}"))
+            })?;
+            let send = crate::proxy::hyper_client::send_request(
+                uri,
+                target_for_log,
+                method.clone(),
+                headers,
+                extensions.clone(),
+                body_bytes,
+                send_timeout,
+                target_proxy_url,
+                front_proxy_url,
+            );
+            if let Some(deadline) = effective_deadline {
+                tokio::time::timeout_at(deadline, send)
+                    .await
+                    .map_err(|_| {
+                        ProxyError::Timeout("Upstream response header deadline elapsed".into())
+                    })??
+            } else {
+                send.await?
+            }
+        })
     }
 }

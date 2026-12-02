@@ -195,8 +195,6 @@ fn app_config_dir(app: &str) -> Result<std::path::PathBuf, String> {
     Ok(dir)
 }
 
-
-
 #[tauri::command]
 pub async fn pick_directory(
     app: AppHandle,

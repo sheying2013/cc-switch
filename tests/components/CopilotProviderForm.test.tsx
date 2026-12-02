@@ -90,6 +90,24 @@ const save = async (submit: ReturnType<typeof vi.fn>) => {
 };
 
 describe("CopilotProviderForm", () => {
+  it("loads and saves an edited outbound proxy in metadata", async () => {
+    const submit = setup(byok, "custom", {
+      outboundProxyUrl: "socks5h://old.example:1080",
+      billingMultiplier: "0.5",
+    });
+    const input = document.querySelector<HTMLInputElement>(
+      'input[name="outboundProxyUrl"]',
+    )!;
+    expect(input.value).toBe("socks5h://old.example:1080");
+    fireEvent.change(input, {
+      target: { value: "socks5h://new.example:1080" },
+    });
+    const values = await save(submit);
+    expect(values.meta).toMatchObject({
+      outboundProxyUrl: "socks5h://new.example:1080",
+      billingMultiplier: "0.5",
+    });
+  });
   it("saves BYOK cards as a providers.json entry keyed by the card id", async () => {
     const submit = setup(byok);
     fireEvent.change(

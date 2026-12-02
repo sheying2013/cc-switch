@@ -204,7 +204,6 @@ const grooRouteProModels = (): PiPresetModel[] => [
   piModel("anthropic/claude-sonnet-5.5", { id: "claude-sonnet-5-5" }),
 ];
 
-
 const shengsuanyunModels = (): PiPresetModel[] => [
   piModel("anthropic/claude-opus-5.5", {
     id: "anthropic/claude-opus-5.5",
@@ -216,7 +215,6 @@ const shengsuanyunModels = (): PiPresetModel[] => [
     id: "anthropic/claude-fable-5.1",
   }),
 ];
-
 
 const modelflareModels = (): PiPresetModel[] => [
   piModel("openai/gpt-6.1-sol", { id: "gpt-6.1-sol" }),

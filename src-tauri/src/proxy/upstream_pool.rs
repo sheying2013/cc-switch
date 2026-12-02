@@ -1371,7 +1371,7 @@ rERy1qBgzxDHJUp8Oh0mQQYVrzywIgW7iWdgm6KwN4XzvWVIsH2d5TH1
 -----END PRIVATE KEY-----
 ";
 
-    fn tls_server_config() -> Arc<rustls::ServerConfig> {
+    pub(crate) fn tls_server_config() -> Arc<rustls::ServerConfig> {
         let provider = Arc::new(rustls::crypto::ring::default_provider());
         let cert = CertificateDer::from_pem_slice(TLS_TEST_CERT_PEM.as_bytes())
             .expect("test certificate parses");

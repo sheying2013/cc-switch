@@ -352,6 +352,7 @@ export function CopilotProviderForm({
     defaultValues: {
       name: initialData?.name ?? (isEdit ? "" : copilotOfficialPreset.name),
       notes: initialData?.notes ?? "",
+      outboundProxyUrl: initialData?.meta?.outboundProxyUrl ?? "",
       websiteUrl:
         initialData?.websiteUrl ??
         (isEdit ? "" : copilotOfficialPreset.websiteUrl),
@@ -598,7 +599,10 @@ export function CopilotProviderForm({
     setBusy(true);
     onSubmittingChange?.(true);
     try {
-      const meta: ProviderMeta = { ...(initialData?.meta ?? {}) };
+      const meta: ProviderMeta = {
+        ...(initialData?.meta ?? {}),
+        outboundProxyUrl: identity.outboundProxyUrl?.trim() || undefined,
+      };
       delete meta.githubAccountId;
       delete meta.authBinding;
       if (isOfficial && accountId) {

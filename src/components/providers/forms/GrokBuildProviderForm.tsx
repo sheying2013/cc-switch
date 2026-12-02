@@ -190,6 +190,7 @@ export function GrokBuildProviderForm({
       name: initialData?.name ?? initialConfig.name,
       websiteUrl: initialData?.websiteUrl ?? "",
       notes: initialData?.notes ?? "",
+      outboundProxyUrl: initialData?.meta?.outboundProxyUrl ?? "",
       settingsConfig: JSON.stringify({ config: rawConfig }),
       icon:
         resolveProviderIcon(
@@ -296,8 +297,7 @@ export function GrokBuildProviderForm({
     form.setValue("icon", preset.icon ?? "");
     form.setValue("iconColor", preset.iconColor ?? "");
     setCategory(preset.category ?? "custom");
-    outboundProxyUrl: (initialData?.meta?.outboundProxyUrl ?? "",
-      setBaseUrl(presetBaseUrl));
+    setBaseUrl(presetBaseUrl);
     setApiKey(presetApiKey);
     setUpstreamModel(presetModel);
     setApiFormat(presetApiFormat);
