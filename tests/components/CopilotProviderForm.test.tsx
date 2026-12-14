@@ -48,6 +48,7 @@ const byok = {
 function setup(
   settingsConfig: Record<string, unknown>,
   category: ProviderCategory = "custom",
+  meta: Record<string, unknown> = {},
 ) {
   const onSubmit = vi.fn();
   render(
@@ -55,7 +56,7 @@ function setup(
       <CopilotProviderForm
         appId="copilot"
         providerId="relay"
-        initialData={{ name: "Relay", settingsConfig, category }}
+        initialData={{ name: "Relay", settingsConfig, category, meta }}
         submitLabel="Save"
         onSubmit={onSubmit}
         onCancel={() => {}}

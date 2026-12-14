@@ -9,6 +9,12 @@ interface ApiKeySectionProps {
   value: string;
   onChange: (value: string) => void;
   category?: ProviderCategory;
+  /**
+   * 上游为了让合作伙伴预设多显示一条促销链接才用这两个字段；本仓库已移除赞助与推广位
+   * （见 .github/upstream-sync.conf），保留字段只为对齐上游调用点，不渲染任何促销内容。
+   */
+  isPartner?: boolean;
+  partnerPromotionKey?: string;
   shouldShowLink: boolean;
   websiteUrl: string;
   placeholder?: {

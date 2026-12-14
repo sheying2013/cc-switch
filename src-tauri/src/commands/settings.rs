@@ -66,42 +66,6 @@ fn merge_settings_for_save(
     incoming
 }
 
-/// 尽力而为：某一项写不进去只记日志，下次开关或编辑时还会再写。
-fn reproject_qoder_edition(state: &crate::store::AppState) {
-    if let Err(err) = crate::mcp::qoder::sync_enabled(state) {
-        log::warn!("切换 Qoder 版本后写入 MCP 失败: {err}");
-    }
-    if let Err(err) =
-        crate::services::SkillService::sync_to_app(&state.db, &crate::app_config::AppType::Qoder)
-    {
-        log::warn!("切换 Qoder 版本后写入 Skills 失败: {err:#}");
-    }
-    if let Err(err) =
-        crate::services::PromptService::sync_to_live(state, crate::app_config::AppType::Qoder)
-    {
-        log::warn!("切换 Qoder 版本后写入提示词失败: {err}");
-    }
-}
-
-/// 尽力而为：切换 WorkBuddy 版本后把已开启的 MCP、Skills、提示词重新写进选中版本的目录。
-fn reproject_workbuddy_edition(state: &crate::store::AppState) {
-    if let Err(err) = crate::mcp::workbuddy::sync_enabled(state) {
-        log::warn!("切换 WorkBuddy 版本后写入 MCP 失败: {err}");
-    }
-    if let Err(err) = crate::services::SkillService::sync_to_app(
-        &state.db,
-        &crate::app_config::AppType::WorkBuddy,
-    ) {
-        log::warn!("切换 WorkBuddy 版本后写入 Skills 失败: {err:#}");
-    }
-    if let Err(err) = crate::services::PromptService::sync_to_live_preserving_existing(
-        state,
-        crate::app_config::AppType::WorkBuddy,
-    ) {
-        log::warn!("切换 WorkBuddy 版本后写入提示词失败: {err}");
-    }
-}
-
 #[tauri::command]
 pub async fn get_settings() -> Result<crate::settings::AppSettings, String> {
     Ok(crate::settings::get_settings_for_frontend())
@@ -167,14 +131,6 @@ pub async fn save_settings(
     })
     .await
     .map_err(|error| format!("Settings save task failed: {error}"))??;
-
-    // Qoder / WorkBuddy 只写选中的那个版本：换了版本或目录就把 MCP、Skills、提示词重新写进目标目录。
-    if qoder_edition_changed || qoder_dir_changed {
-        reproject_qoder_edition(state.inner());
-    }
-    if workbuddy_edition_changed || workbuddy_dir_changed {
-        reproject_workbuddy_edition(state.inner());
-    }
 
     // 原生托盘菜单 / 托盘面板当场切换，不用重启。
     if tray_style_changed {

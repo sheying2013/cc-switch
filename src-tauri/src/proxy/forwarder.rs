@@ -2738,6 +2738,10 @@ impl RequestForwarder {
                         request_is_streaming,
                         preserve_exact_header_case,
                         auto_deadline,
+                        provider
+                            .meta
+                            .as_ref()
+                            .and_then(|meta| meta.outbound_proxy_url.as_deref()),
                     )
                     .await?;
             }

@@ -3,15 +3,17 @@ name: Upstream Sync
 # 自动把 farion1231/cc-switch 的更新同步进本仓库，同时保留本仓库的删减与定制。
 #
 # 判定逻辑：
-#   * 脚本退出码 0  -> 合并结果已干净，先推送同步分支，显式 dispatch CI；CI 成功后才推 main。
-#   * 脚本退出码 2  -> 存在无法自动剥离的残留，开 PR 人工复核，main 不受影响。
+#   * 脚本退出码 0  -> 合并结果已干净：先把版本号对齐上游最新 tag，再推送同步分支、
+#                      显式 dispatch CI；CI 成功后推 main，随即自动触发 macOS x64 云编译，
+#                      产物发到 Release cc-switch-live-<版本>-x64。
+#   * 脚本退出码 2  -> 存在无法自动剥离的残留：推分支、开 PR 人工复核，main 不受影响。
 #
 # 过滤规则见 .github/upstream-sync.conf，实现见 scripts/upstream-sync.sh。
 
 on:
   schedule:
-    # 每周一 18:00 UTC（北京时间周二 02:00）
-    - cron: "0 18 * * 1"
+    # 每 3 小时检查一次上游（GitHub 对 fork 的 cron 可能有几分钟到几十分钟延迟）
+    - cron: "0 */3 * * *"
   workflow_dispatch:
     inputs:
       base_ref:
@@ -20,6 +22,11 @@ on:
         default: refs/remotes/upstream/main
       dry_run:
         description: "只生成报告，不改任何分支"
+        type: boolean
+        required: false
+        default: false
+      force_build:
+        description: "即使没有新提交，也触发一次 macOS x64 云编译"
         type: boolean
         required: false
         default: false
@@ -33,6 +40,9 @@ concurrency:
   group: upstream-sync
   cancel-in-progress: false
 
+env:
+  BUILD_WORKFLOW: build-macos-x64.yml
+
 jobs:
   sync:
     # 只在目标仓库执行，避免别人 fork 后误触发
@@ -42,6 +52,8 @@ jobs:
       code: ${{ steps.sync.outputs.code }}
       dry_run: ${{ steps.sync.outputs.dry_run }}
       changed: ${{ steps.sync.outputs.changed }}
+      version: ${{ steps.version.outputs.version }}
+      bumped: ${{ steps.version.outputs.bumped }}
     steps:
       - name: Checkout main
         uses: actions/checkout@v4
@@ -49,6 +61,11 @@ jobs:
           fetch-depth: 0
           ref: main
           persist-credentials: true
+
+      - name: Setup Node.js
+        uses: actions/setup-node@v4
+        with:
+          node-version: "20"
 
       - name: Setup Python
         uses: actions/setup-python@v5
@@ -93,6 +110,24 @@ jobs:
             exit 0
           fi
           exit "$CODE"
+
+      - name: Align version with upstream release tag
+        id: version
+        if: steps.sync.outputs.dry_run != 'true' && steps.sync.outputs.code == '0' && steps.sync.outputs.changed == 'true'
+        run: |
+          set -euo pipefail
+          CURRENT="$(node -p "require('./package.json').version")"
+          python3 scripts/upstream_sync_version.py --from-git
+          TARGET="$(node -p "require('./package.json').version")"
+          echo "version=$TARGET" >> "$GITHUB_OUTPUT"
+          if [ "$TARGET" != "$CURRENT" ]; then
+            git add package.json src-tauri/tauri.conf.json src-tauri/Cargo.toml src-tauri/Cargo.lock
+            git commit -m "chore(release): bump to v$TARGET"
+            echo "bumped=true" >> "$GITHUB_OUTPUT"
+            echo "版本号 $CURRENT -> $TARGET" >> "$GITHUB_STEP_SUMMARY"
+          else
+            echo "bumped=false" >> "$GITHUB_OUTPUT"
+          fi
 
       - name: Summarize
         if: always()
@@ -144,7 +179,27 @@ jobs:
           git push origin HEAD:refs/heads/main
           echo "validated sync branch pushed to main."
 
+      # 同步进 main 之后立刻出包：用户要的是「上游一更新就自动云编译」。
+      - name: Trigger macOS x64 cloud build and Release
+        id: build
+        if: steps.sync.outputs.dry_run != 'true' && (steps.validate.outputs.result == 'success' || inputs.force_build) && (steps.version.outputs.bumped == 'true' || inputs.force_build)
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          set -euo pipefail
+          VER="${{ steps.version.outputs.version }}"
+          if [ -z "$VER" ]; then VER="$(node -p "require('./package.json').version")"; fi
+          TAG="cc-switch-live-${VER}-x64"
+          gh workflow run "$BUILD_WORKFLOW" --ref main -f release_tag="$TAG" -f adhoc_sign=true
+          {
+            echo "### 已触发云编译"
+            echo "- 工作流：\`$BUILD_WORKFLOW\`"
+            echo "- Release tag：\`$TAG\`"
+          } >> "$GITHUB_STEP_SUMMARY"
+
       - name: Open review PR when manual follow-up is required
+        id: pr
+        continue-on-error: true
         if: steps.sync.outputs.dry_run != 'true' && steps.sync.outputs.changed == 'true' && (steps.sync.outputs.code == '2' || steps.validate.outputs.result == 'failure')
         env:
           GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
@@ -157,3 +212,11 @@ jobs:
             gh pr create --base main --head upstream-sync \
               --title "$TITLE" --body-file .upstream-sync/report.md
           fi
+
+      - name: Note when the review PR could not be opened
+        if: steps.pr.outcome == 'failure'
+        run: |
+          {
+            echo "### 同步分支已推送，但自动开 PR 失败"
+            echo "请在 GitHub 上手动对 \`upstream-sync\` 发起 PR（token 权限或仓库保护规则导致）。"
+          } >> "$GITHUB_STEP_SUMMARY"

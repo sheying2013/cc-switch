@@ -1,11 +1,15 @@
 import "@testing-library/jest-dom";
 import { afterAll, afterEach, beforeAll, vi } from "vitest";
-import { cleanup } from "@testing-library/react";
+import { cleanup, configure } from "@testing-library/react";
 import i18n from "i18next";
 import { initReactI18next } from "react-i18next";
 import { server } from "./msw/server";
 import { resetProviderState } from "./msw/state";
 import "./msw/tauriMocks";
+
+// 全量并发（350+ 测试文件）时 CPU 争抢会让 findBy/waitFor 的 1s 默认轮询窗
+// 不够用，导致纯前端交互用例随机失败；单文件运行时这些用例都在 1~2s 内完成。
+configure({ asyncUtilTimeout: 5000 });
 
 // A request without a handler fails the test that made it, instead of only
 // logging while the component quietly takes its error path.

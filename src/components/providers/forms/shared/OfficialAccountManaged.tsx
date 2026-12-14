@@ -4,8 +4,7 @@ import { useQuery } from "@tanstack/react-query";
 import { useTranslation } from "react-i18next";
 import { AlertTriangle } from "lucide-react";
 import type { UseFormReturn } from "react-hook-form";
-import { authApi } from "@/lib/api";
-import type { AppId, AuthCenterTarget, ManagedAuthProvider } from "@/lib/api";
+import type { AuthCenterTarget, ManagedAuthProvider } from "@/lib/api";
 import { workbuddyStatusKey } from "@/components/providers/workbuddyOfficial";
 import type { WorkBuddyEdition } from "@/config/workbuddy";
 import { managedAuthStatusQuery } from "@/lib/query/managedAuth";
@@ -27,20 +26,6 @@ import type { ProviderFormData } from "@/lib/schemas/provider";
  * 只能照旧在表单里保存一张跟随 Claude Code 当前登录的官方卡。
  */
 /** 返回 `undefined` 表示状态还没读到。 */
-export function useClaudeOfficialAddBlockedByWsl(
-  appId: AppId | undefined,
-): boolean | undefined {
-  const isClaude = appId === "claude";
-  // 与 ClaudeOfficialSection 共用同一缓存
-  const { data } = useQuery({
-    queryKey: ["claude-login-switch"],
-    queryFn: () => authApi.getClaudeLoginSwitch(),
-    staleTime: 30000,
-    enabled: isClaude,
-  });
-  if (!isClaude) return false;
-  return data && data.active === false && data.blocked === "wsl";
-}
 
 /**
  * 统一管理各表单新增官方账号时的步进状态与提交按钮显隐通知。

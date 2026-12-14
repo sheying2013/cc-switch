@@ -17,6 +17,7 @@ mod copilot_config;
 mod copilot_vscode;
 mod database;
 mod deeplink;
+mod desktop_app;
 mod dsh_config;
 mod error;
 #[cfg(test)]
@@ -47,6 +48,9 @@ mod pi_config;
 mod provider;
 mod provider_kind;
 mod proxy;
+mod qoder_accounts;
+pub mod qoder_config;
+pub mod qoder_models;
 mod services;
 mod session_manager;
 mod settings;
@@ -1146,6 +1150,8 @@ pub fn run() {
             // 设置里打开「原生托盘菜单」就挂原生菜单（`tray::apply_tray_style` 运行时切换）。
             // Linux（AppIndicator）不派发点击事件，只能出原生菜单，菜单里有一项打开面板。
             let native_menu = tray_panel::uses_native_menu();
+            // 记下 Wry 句柄：泛型命令（如 update_provider）里靠它刷新托盘菜单。
+            tray::remember_app_handle(app.handle());
             let mut tray_builder = TrayIconBuilder::with_id(tray::TRAY_ID)
                 .on_tray_icon_event(tray::handle_tray_icon_event)
                 .on_menu_event(|app, event| {
@@ -1751,6 +1757,22 @@ pub fn run() {
             commands::set_global_proxy_url,
             commands::test_proxy_url,
             commands::get_global_proxy_chaining,
+            commands::set_qoder_default_model,
+            commands::get_qoder_auth_status,
+            commands::start_qoder_login,
+            commands::poll_qoder_login,
+            commands::cancel_qoder_login,
+            commands::use_qoder_account,
+            commands::delete_qoder_account,
+            commands::import_current_qoder_account,
+            commands::agy_account_quota,
+            commands::agy_account_last_quota,
+            commands::agy_account_import_current,
+            commands::agy_account_open_login_terminal,
+            commands::agy_account_open_desktop,
+            commands::agy_account_submit_paste,
+            commands::get_agy_admin_gateway_path,
+            commands::is_desktop_app_installed,
             commands::set_global_proxy_chaining,
             commands::test_outbound_proxy,
             commands::scan_local_proxies,

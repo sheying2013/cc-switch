@@ -9,6 +9,9 @@ export interface OpenCodeProviderPreset extends PresetFamilyFields {
   apiKeyUrl?: string;
   settingsConfig: OpenCodeProviderConfig;
   isOfficial?: boolean;
+  isPartner?: boolean;
+  primePartner?: boolean; // 旧版的置顶合作伙伴标记；v7 起界面不再读取，新预设不写
+  partnerPromotionKey?: string;
   category?: ProviderCategory;
   templateValues?: Record<string, TemplateValueConfig>;
   theme?: PresetTheme;
@@ -46,11 +49,29 @@ const MINIMAX_M31_VARIANTS = {
   max: { reasoningEffort: "max" },
 };
 
+// DeepSeek-Flash accepts reasoning_effort none (unlike M4 / M3.1-Flash).
+const MINIMAX_DEEPSEEK_FLASH_VARIANTS = {
+  none: { reasoningEffort: "none" },
+  low: { reasoningEffort: "low" },
+  medium: { reasoningEffort: "medium" },
+  high: { reasoningEffort: "high" },
+  xhigh: { reasoningEffort: "xhigh" },
+  max: { reasoningEffort: "max" },
+};
+
 export const OPENCODE_PRESET_MODEL_VARIANTS: Record<
   string,
   PresetModelVariant[]
 > = {
   "@ai-sdk/openai-compatible": [
+    {
+      id: "MiniMax-M4",
+      name: "MiniMax M4",
+      contextLimit: 1000000,
+      outputLimit: 131072,
+      modalities: { input: ["text", "image"], output: ["text"] },
+      variants: MINIMAX_M31_VARIANTS,
+    },
     {
       id: "MiniMax-M3.1-Flash",
       name: "MiniMax M3.1 Flash",
@@ -60,11 +81,12 @@ export const OPENCODE_PRESET_MODEL_VARIANTS: Record<
       variants: MINIMAX_M31_VARIANTS,
     },
     {
-      id: "MiniMax-M3",
-      name: "MiniMax M3",
+      id: "DeepSeek-Flash",
+      name: "DeepSeek Flash",
       contextLimit: 1000000,
-      outputLimit: 131072,
+      outputLimit: 393216,
       modalities: { input: ["text", "image"], output: ["text"] },
+      variants: MINIMAX_DEEPSEEK_FLASH_VARIANTS,
     },
     {
       id: "glm-5.1",
@@ -352,7 +374,7 @@ const kimiForCodingModels = (): OpenCodeProviderConfig["models"] => ({
 });
 
 const apiNebulaModels = (): OpenCodeProviderConfig["models"] => ({
-  "gpt-6.1-sol": { name: "GPT-6.1 Sol", reasoning: true },
+  "gpt-6.2-sol": { name: "GPT-6.2 Sol", reasoning: true },
   "gpt-6-astra": {
     name: "GPT-6 Astra",
     reasoning: true,
@@ -367,12 +389,21 @@ const aiCodeMirrorModels = (): OpenCodeProviderConfig["models"] => ({
 });
 
 const stringAiModels = (): OpenCodeProviderConfig["models"] => ({
+  "gpt-6.2-sol": { name: "GPT-6.2 Sol", reasoning: true },
   "gpt-6-astra": { name: "GPT-6 Astra", reasoning: true },
-  "gpt-6.1-sol": { name: "GPT-6.1 Sol", reasoning: true },
 });
 
 const fennoAiModels = (): OpenCodeProviderConfig["models"] => ({
-  "gpt-6.1-sol": { name: "GPT-6.1 Sol", reasoning: true },
+  "gpt-6.2-sol": { name: "GPT-6.2 Sol", reasoning: true },
+});
+
+const apioneModels = (): OpenCodeProviderConfig["models"] => ({
+  "gpt-6.2-sol": {
+    name: "GPT-6.2 Sol",
+    reasoning: true,
+    limit: { context: 272000, output: 128000 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+  },
 });
 
 const runApiModels = (): OpenCodeProviderConfig["models"] => ({
@@ -511,8 +542,8 @@ const volcengineAgentPlanModels = (): OpenCodeProviderConfig["models"] => ({
 });
 
 const sudoCodeUsModels = (): OpenCodeProviderConfig["models"] => ({
-  "gpt-6.1-sol": {
-    name: "GPT-6.1 Sol",
+  "gpt-6.2-sol": {
+    name: "GPT-6.2 Sol",
     reasoning: true,
     limit: { context: 272000, output: 128000 },
     modalities: { input: ["text", "image"], output: ["text"] },
@@ -532,8 +563,8 @@ const sudoCodeUsModels = (): OpenCodeProviderConfig["models"] => ({
 });
 
 const modelflareModels = (): OpenCodeProviderConfig["models"] => ({
-  "gpt-6.1-sol": {
-    name: "GPT-6.1 Sol",
+  "gpt-6.2-sol": {
+    name: "GPT-6.2 Sol",
     reasoning: true,
     limit: { context: 272000, output: 128000 },
     modalities: { input: ["text", "image"], output: ["text"] },
@@ -616,7 +647,14 @@ const streamLakeModels = (): OpenCodeProviderConfig["models"] => ({
   },
 });
 
-const miniMaxModels = (): OpenCodeProviderConfig["models"] => ({
+const miniMaxPaygModels = (): OpenCodeProviderConfig["models"] => ({
+  "MiniMax-M4": {
+    name: "MiniMax M4",
+    reasoning: true,
+    limit: { context: 1000000, output: 131072 },
+    modalities: { input: ["text", "image"], output: ["text"] },
+    variants: MINIMAX_M31_VARIANTS,
+  },
   "MiniMax-M3.1-Flash": {
     name: "MiniMax M3.1 Flash",
     reasoning: true,
@@ -624,11 +662,16 @@ const miniMaxModels = (): OpenCodeProviderConfig["models"] => ({
     modalities: { input: ["text", "image"], output: ["text"] },
     variants: MINIMAX_M31_VARIANTS,
   },
-  "MiniMax-M3": {
-    name: "MiniMax M3",
+});
+
+const miniMaxPlanModels = (): OpenCodeProviderConfig["models"] => ({
+  ...miniMaxPaygModels(),
+  "DeepSeek-Flash": {
+    name: "DeepSeek Flash",
     reasoning: true,
-    limit: { context: 1000000, output: 131072 },
+    limit: { context: 1000000, output: 393216 },
     modalities: { input: ["text", "image"], output: ["text"] },
+    variants: MINIMAX_DEEPSEEK_FLASH_VARIANTS,
   },
 });
 
@@ -638,6 +681,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     websiteUrl: "https://www.tokenplus.cn/",
     apiKeyUrl: "https://www.tokenplus.cn/workspace",
     category: "aggregator",
+    partnerPromotionKey: "tokenplus",
     icon: "tokenplus",
     settingsConfig: {
       npm: "@ai-sdk/openai-compatible",
@@ -660,7 +704,9 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     family: "kimi",
     planKey: "payg",
     regionKey: "cn",
-    websiteUrl: "https://platform.kimi.com",
+    primePartner: true,
+    websiteUrl:
+      "https://platform.kimi.com?track_id=track-7cf2b91dcde043eda6ef9a95951a042c",
     apiKeyUrl: "https://platform.kimi.com/console/api-keys",
     settingsConfig: {
       npm: "@ai-sdk/openai-compatible",
@@ -673,6 +719,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       models: kimiModels(),
     },
     category: "cn_official",
+    partnerPromotionKey: "kimi",
     icon: "kimi",
     iconColor: "#6366F1",
     templateValues: {
@@ -695,7 +742,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     family: "kimi",
     planKey: "payg",
     regionKey: "intl",
-    websiteUrl: "https://platform.kimi.ai",
+    websiteUrl:
+      "https://platform.kimi.ai?track_id=track-674ed6e2af924a5682a87421f7cf753a",
     apiKeyUrl: "https://platform.kimi.ai/console/api-keys",
     settingsConfig: {
       npm: "@ai-sdk/openai-compatible",
@@ -708,6 +756,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       models: kimiModels(),
     },
     category: "cn_official",
+    partnerPromotionKey: "kimi",
     icon: "kimi",
     iconColor: "#6366F1",
     templateValues: {
@@ -729,7 +778,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     family: "kimi",
     planKey: "coding",
     regionKey: "cn",
-    websiteUrl: "https://www.kimi.com/code",
+    primePartner: true,
+    websiteUrl: "https://www.kimi.com/code/",
     apiKeyUrl: "https://platform.kimi.com/console/api-keys",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
@@ -796,13 +846,13 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
 
   {
     name: "PackyCode",
-    websiteUrl: "https://www.packyapi.ai",
-    apiKeyUrl: "https://www.packyapi.ai/register",
+    websiteUrl: "https://www.packyapi.net",
+    apiKeyUrl: "https://www.packyapi.net/register",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
       name: "PackyCode",
       options: {
-        baseURL: "https://www.packyapi.ai/v1",
+        baseURL: "https://www.packyapi.net/v1",
         apiKey: "",
         setCacheKey: true,
       },
@@ -828,6 +878,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
     category: "third_party",
+    isPartner: true,
+    partnerPromotionKey: "packycode",
     icon: "packycode",
     templateValues: {
       apiKey: {
@@ -838,46 +890,22 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
   },
   {
-    name: "ZetaAPI",
-    websiteUrl: "https://zetaapi.ai",
-    apiKeyUrl: "https://zetaapi.ai",
-    settingsConfig: {
-      npm: "@ai-sdk/openai-compatible",
-      name: "ZetaAPI",
-      options: {
-        baseURL: "https://api.zetaapi.ai/v1",
-        apiKey: "",
-        setCacheKey: true,
-      },
-      models: {
-        "gpt-5.6-sol": { name: "GPT-5.6 Sol", reasoning: true },
-      },
-    },
-    category: "aggregator",
-    icon: "zetaapi",
-    templateValues: {
-      apiKey: {
-        label: "API Key",
-        placeholder: "",
-        editorValue: "",
-      },
-    },
-  },
-  {
     name: "APINebula",
-    websiteUrl: "https://apinebula.ai",
-    apiKeyUrl: "https://apinebula.ai",
+    websiteUrl: "https://apinebula.cc",
+    apiKeyUrl: "https://apinebula.cc/VjM74M",
     settingsConfig: {
       npm: "@ai-sdk/openai-compatible",
       name: "APINebula",
       options: {
-        baseURL: "https://apinebula.ai/v1",
+        baseURL: "https://apinebula.cc/v1",
         apiKey: "",
         setCacheKey: true,
       },
       models: apiNebulaModels(),
     },
     category: "third_party",
+    isPartner: true,
+    partnerPromotionKey: "apinebula",
     icon: "apinebula",
     templateValues: {
       apiKey: {
@@ -889,19 +917,21 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   },
   {
     name: "AICodeMirror",
-    websiteUrl: "https://www.aicodemirror.ai",
-    apiKeyUrl: "https://www.aicodemirror.ai/register",
+    websiteUrl: "https://www.aicodemirror.net",
+    apiKeyUrl: "https://www.aicodemirror.net/register?invitecode=9915W3",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
       name: "AICodeMirror",
       options: {
-        baseURL: "https://api.aicodemirror.ai/api/claudecode",
+        baseURL: "https://api.aicodemirror.net/v1",
         apiKey: "",
         setCacheKey: true,
       },
       models: aiCodeMirrorModels(),
     },
     category: "third_party",
+    isPartner: true,
+    partnerPromotionKey: "aicodemirror",
     icon: "aicodemirror",
     iconColor: "#000000",
     templateValues: {
@@ -915,7 +945,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   {
     name: "hao.ai",
     websiteUrl: "https://hao.ai",
-    apiKeyUrl: "https://hao.ai",
+    apiKeyUrl: "https://hao.ai/invite/DTBZS3OR",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
       name: "hao.ai",
@@ -947,12 +977,14 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         editorValue: "",
       },
     },
+    isPartner: true,
+    partnerPromotionKey: "haoai",
     icon: "haoai",
   },
   {
     name: "StringAI",
     websiteUrl: "https://www.string.ink",
-    apiKeyUrl: "https://www.string.ink/register",
+    apiKeyUrl: "https://www.string.ink/register?ref=661AE533A60AF110",
     settingsConfig: {
       npm: "@ai-sdk/openai-compatible",
       name: "StringAI",
@@ -964,6 +996,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       models: stringAiModels(),
     },
     category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "stringai",
     icon: "stringai",
     templateValues: {
       apiKey: {
@@ -976,7 +1010,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   {
     name: "FennoAI",
     websiteUrl: "https://api.fenno.ai",
-    apiKeyUrl: "https://api.fenno.ai/register",
+    apiKeyUrl:
+      "https://api.fenno.ai/register?redirect=/purchase?tab=subscription%26group=16",
     settingsConfig: {
       npm: "@ai-sdk/openai-compatible",
       name: "FennoAI",
@@ -988,6 +1023,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       models: fennoAiModels(),
     },
     category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "fenno",
     icon: "fenno",
     templateValues: {
       apiKey: {
@@ -999,19 +1036,21 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   },
   {
     name: "RunAPI",
-    websiteUrl: "https://runapi.host",
-    apiKeyUrl: "https://runapi.host/register",
+    websiteUrl: "https://runapi.site",
+    apiKeyUrl: "https://runapi.site/register",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
       name: "RunAPI",
       options: {
-        baseURL: "https://runapi.host",
+        baseURL: "https://runapi.site",
         apiKey: "",
         setCacheKey: true,
       },
       models: runApiModels(),
     },
     category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "runapi",
     icon: "runapi",
     templateValues: {
       apiKey: {
@@ -1024,7 +1063,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   {
     name: "OpenModel",
     websiteUrl: "https://www.openmodel.ai",
-    apiKeyUrl: "https://www.openmodel.ai",
+    apiKeyUrl: "https://www.openmodel.ai?ref=cc-switch",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
       name: "OpenModel",
@@ -1043,6 +1082,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         editorValue: "",
       },
     },
+    isPartner: true,
+    partnerPromotionKey: "openmodel",
     icon: "openmodel",
   },
   {
@@ -1067,44 +1108,9 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         editorValue: "",
       },
     },
+    isPartner: true,
+    partnerPromotionKey: "grooroute",
     icon: "grooroute",
-  },
-  {
-    name: "DIT.ai",
-    websiteUrl: "https://dit.ai",
-    apiKeyUrl: "https://dit.ai?utm_source=ccswitch",
-    settingsConfig: {
-      npm: "@ai-sdk/anthropic",
-      name: "DIT.ai",
-      options: {
-        baseURL: "https://api.dit.ai/v1",
-        apiKey: "",
-        setCacheKey: true,
-      },
-      models: {
-        "claude-opus-5-5": {
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-sonnet-5-5": {
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
-    },
-    category: "aggregator",
-    templateValues: {
-      apiKey: {
-        label: "API Key",
-        placeholder: "",
-        editorValue: "",
-      },
-    },
-    icon: "dit",
   },
   {
     name: "BuyToken",
@@ -1128,50 +1134,9 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         editorValue: "",
       },
     },
+    isPartner: true,
+    partnerPromotionKey: "buytoken",
     icon: "buytoken",
-  },
-  {
-    name: "V-API",
-    websiteUrl: "https://gpt.ge",
-    apiKeyUrl: "https://gpt.ge/signup",
-    settingsConfig: {
-      npm: "@ai-sdk/anthropic",
-      name: "V-API",
-      options: {
-        baseURL: "https://api.gpt.ge/v1",
-        apiKey: "",
-        setCacheKey: true,
-      },
-      models: {
-        "claude-fable-5-1": {
-          name: "Claude Fable 5.1",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-opus-5-5": {
-          name: "Claude Opus 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "claude-sonnet-5-5": {
-          name: "Claude Sonnet 5.5",
-          reasoning: true,
-          limit: { context: 1000000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
-    },
-    category: "aggregator",
-    templateValues: {
-      apiKey: {
-        label: "API Key",
-        placeholder: "",
-        editorValue: "",
-      },
-    },
-    icon: "vapi",
   },
   {
     name: "TokenFactory",
@@ -1273,7 +1238,9 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
     category: "aggregator",
-    icon: "shengsuanyun",
+    isPartner: true,
+    partnerPromotionKey: "fluxa",
+    icon: "fluxa",
     templateValues: {
       apiKey: {
         label: "API Key",
@@ -1286,7 +1253,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     name: "SudoCode.chat",
     family: "sudocode",
     websiteUrl: "https://sudocode.chat",
-    apiKeyUrl: "https://sudocode.chat/sign-up",
+    apiKeyUrl: "https://links.sudocode.chat/cc-switch-app",
     settingsConfig: {
       npm: "@ai-sdk/openai",
       name: "SudoCode.chat",
@@ -1296,8 +1263,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         setCacheKey: true,
       },
       models: {
-        "gpt-6.1-sol": {
-          name: "GPT-6.1 Sol",
+        "gpt-6.2-sol": {
+          name: "GPT-6.2 Sol",
           reasoning: true,
           limit: { context: 272000, output: 128000 },
           modalities: { input: ["text", "image"], output: ["text"] },
@@ -1323,6 +1290,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
     category: "third_party",
+    isPartner: true,
+    partnerPromotionKey: "sudocode",
     icon: "sudocode",
     templateValues: {
       apiKey: {
@@ -1348,6 +1317,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       models: sudoCodeUsModels(),
     },
     category: "third_party",
+    isPartner: true,
     icon: "sudocode-us",
     templateValues: {
       apiKey: {
@@ -1360,7 +1330,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   {
     name: "AIGoCode",
     websiteUrl: "https://aigocode.net",
-    apiKeyUrl: "https://aigocode.net",
+    apiKeyUrl: "https://aigocode.net/invite/CC-SWITCH",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
       name: "AIGoCode",
@@ -1381,6 +1351,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
     category: "third_party",
+    isPartner: true,
+    partnerPromotionKey: "aigocode",
     icon: "aigocode",
     iconColor: "#5B7FFF",
     templateValues: {
@@ -1394,8 +1366,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   {
     name: "Qiniu",
     nameKey: "providerForm.presets.qiniu",
-    websiteUrl: "https://www.qiniu.com",
-    apiKeyUrl: "https://www.qiniu.com",
+    websiteUrl: "https://s.qiniu.com/nMvAvy",
+    apiKeyUrl: "https://s.qiniu.com/nMvAvy",
     settingsConfig: {
       npm: "@ai-sdk/openai-compatible",
       name: "Qiniu",
@@ -1405,8 +1377,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         setCacheKey: true,
       },
       models: {
-        "gpt-6-astra": {
-          name: "GPT-6 Astra",
+        "gpt-6.2-sol": {
+          name: "GPT-6.2 Sol",
           reasoning: true,
           limit: { context: 272000, output: 128000 },
           modalities: { input: ["text", "image"], output: ["text"] },
@@ -1432,6 +1404,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
     category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "qiniu",
     icon: "qiniu",
     templateValues: {
       apiKey: {
@@ -1456,6 +1430,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       models: aiCodeMirrorModels(),
     },
     category: "third_party",
+    isPartner: true,
+    partnerPromotionKey: "aicoding",
     icon: "aicoding",
     iconColor: "#000000",
     templateValues: {
@@ -1481,6 +1457,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       models: apiNebulaModels(),
     },
     category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "subrouter",
     icon: "subrouter",
     templateValues: {
       apiKey: {
@@ -1512,13 +1490,15 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         editorValue: "",
       },
     },
+    isPartner: true,
+    partnerPromotionKey: "ospreyai",
     icon: "ospreyai",
   },
   {
     name: "Shengsuanyun",
     nameKey: "providerForm.presets.shengsuanyun",
-    websiteUrl: "https://www.shengsuanyun.com/",
-    apiKeyUrl: "https://www.shengsuanyun.com/",
+    websiteUrl: "https://www.shengsuanyun.com/?from=CH_4HHXMRYF",
+    apiKeyUrl: "https://www.shengsuanyun.com/?from=CH_4HHXMRYF",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
       name: "Shengsuanyun",
@@ -1549,7 +1529,9 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
     category: "aggregator",
-    icon: "fluxa",
+    isPartner: true,
+    partnerPromotionKey: "shengsuanyun",
+    icon: "shengsuanyun",
     templateValues: {
       apiKey: {
         label: "API Key",
@@ -1560,19 +1542,21 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   },
   {
     name: "88API",
-    websiteUrl: "https://88api.ai",
-    apiKeyUrl: "https://88api.ai/sign-up",
+    websiteUrl: "https://88api.net",
+    apiKeyUrl: "https://88api.net/sign-up",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
       name: "88API",
       options: {
-        baseURL: "https://api.88api.ai/v1",
+        baseURL: "https://api.88api.net/v1",
         apiKey: "",
         setCacheKey: true,
       },
       models: api88Models(),
     },
     category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "88api",
     icon: "88api",
     templateValues: {
       apiKey: {
@@ -1597,6 +1581,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       models: apikeyFunModels(),
     },
     category: "third_party",
+    isPartner: true,
+    partnerPromotionKey: "apikeyfun",
     icon: "apikeyfun",
     templateValues: {
       apiKey: {
@@ -1608,19 +1594,21 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   },
   {
     name: "9527CODE",
-    websiteUrl: "https://9527.codes/register?channel=ccs",
-    apiKeyUrl: "https://9527.codes/register?channel=ccs",
+    websiteUrl: "https://9527code.fun/register?channel=ccs",
+    apiKeyUrl: "https://9527code.fun/register?channel=ccs",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
       name: "9527CODE",
       options: {
-        baseURL: "https://9527.codes/v1",
+        baseURL: "https://9527code.fun/v1",
         apiKey: "",
         setCacheKey: true,
       },
       models: runApiModels(),
     },
     category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "9527code",
     icon: "9527code",
     templateValues: {
       apiKey: {
@@ -1657,8 +1645,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   {
     name: "TeamoRouter",
     websiteUrl: "https://teamorouter.com",
-    apiKeyUrl:
-      "https://teamorouter.com/?utm_source=cc_switch&utm_medium=referral&utm_campaign=ai_directory",
+    apiKeyUrl: "https://teamorouter.com/",
     settingsConfig: {
       npm: "@ai-sdk/openai-compatible",
       name: "TeamoRouter",
@@ -1668,7 +1655,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         setCacheKey: true,
       },
       models: {
-        "gpt-6.1-sol": { name: "GPT-6.1 Sol", reasoning: true },
+        "gpt-6.2-sol": { name: "GPT-6.2 Sol", reasoning: true },
         "gpt-6-astra": {
           name: "GPT-6 Astra",
           reasoning: true,
@@ -1679,6 +1666,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
     category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "teamorouter",
     icon: "teamorouter",
     templateValues: {
       apiKey: {
@@ -1691,8 +1680,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   {
     name: "TeamoRouter Claude",
     websiteUrl: "https://teamorouter.com",
-    apiKeyUrl:
-      "https://teamorouter.com/?utm_source=cc_switch&utm_medium=referral&utm_campaign=ai_directory",
+    apiKeyUrl: "https://teamorouter.com/",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
       name: "TeamoRouter Claude",
@@ -1723,6 +1711,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
     category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "teamorouter",
     icon: "teamorouter",
     templateValues: {
       apiKey: {
@@ -1764,6 +1754,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
     category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "ppio",
     icon: "ppio",
     iconColor: "#2874FF",
     templateValues: {
@@ -1789,6 +1781,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       models: runApiModels(),
     },
     category: "third_party",
+    isPartner: true,
+    partnerPromotionKey: "claudecn",
     icon: "claudecn",
     templateValues: {
       apiKey: {
@@ -1817,6 +1811,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       models: volcengineAgentPlanModels(),
     },
     category: "cn_official",
+    isPartner: true,
+    partnerPromotionKey: "volcengine_agentplan",
     icon: "huoshan",
     iconColor: "#3370FF",
     templateValues: {
@@ -1846,6 +1842,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       models: volcengineAgentPlanModels(),
     },
     category: "cn_official",
+    isPartner: true,
+    partnerPromotionKey: "volcengine_codingplan",
     icon: "huoshan",
     iconColor: "#3370FF",
     templateValues: {
@@ -1871,6 +1869,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       models: volcengineAgentPlanModels(),
     },
     category: "cn_official",
+    isPartner: true,
+    partnerPromotionKey: "byteplus",
     icon: "byteplus",
     iconColor: "#3370FF",
     templateValues: {
@@ -1906,6 +1906,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
     category: "cn_official",
+    isPartner: true,
+    partnerPromotionKey: "doubaoseed",
     icon: "doubao",
     iconColor: "#3370FF",
     templateValues: {
@@ -1931,6 +1933,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       models: apiNebulaModels(),
     },
     category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "a6api",
     icon: "a6api",
     templateValues: {
       apiKey: {
@@ -1943,7 +1947,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   {
     name: "CCSub",
     websiteUrl: "https://www.ccsub.net",
-    apiKeyUrl: "https://www.ccsub.net/register",
+    apiKeyUrl: "https://www.ccsub.net/register?ref=Y6Z8DXEA",
     settingsConfig: {
       npm: "@ai-sdk/openai-compatible",
       name: "CCSub",
@@ -1953,8 +1957,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         setCacheKey: true,
       },
       models: {
-        "gpt-6.1-sol": {
-          name: "GPT-6.1 Sol",
+        "gpt-6.2-sol": {
+          name: "GPT-6.2 Sol",
           reasoning: true,
           limit: { context: 272000, output: 128000 },
         },
@@ -1966,6 +1970,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
     category: "aggregator",
+    isPartner: true,
     icon: "ccsub",
     templateValues: {
       apiKey: {
@@ -1978,7 +1983,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   {
     name: "SSSAiCode",
     websiteUrl: "https://sssaicodeapi.com",
-    apiKeyUrl: "https://sssaicodeapi.com/register",
+    apiKeyUrl: "https://sssaicodeapi.com/register?ref=DCP0SM",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
       name: "SSSAiCode",
@@ -1990,6 +1995,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       models: aiCodeMirrorModels(),
     },
     category: "third_party",
+    isPartner: true,
+    partnerPromotionKey: "sssaicode",
     icon: "sssaicode",
     iconColor: "#000000",
     templateValues: {
@@ -2019,6 +2026,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
     category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "soleapi",
     icon: "soleapi",
     templateValues: {
       apiKey: {
@@ -2052,6 +2061,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
     category: "third_party",
+    isPartner: true,
+    partnerPromotionKey: "micu",
     icon: "micu",
     iconColor: "#000000",
     templateValues: {
@@ -2106,6 +2117,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       models: fennoAiModels(),
     },
     category: "third_party",
+    isPartner: true,
+    partnerPromotionKey: "rightcode",
     icon: "rc",
     iconColor: "#E96B2C",
     templateValues: {
@@ -2119,7 +2132,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   {
     name: "Cubence",
     websiteUrl: "https://cubence.com",
-    apiKeyUrl: "https://cubence.com/signup",
+    apiKeyUrl: "https://cubence.com/signup?code=CCSWITCH&source=ccs",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
       name: "Cubence",
@@ -2131,6 +2144,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       models: aiCodeMirrorModels(),
     },
     category: "third_party",
+    isPartner: true,
+    partnerPromotionKey: "cubence",
     icon: "cubence",
     iconColor: "#000000",
     templateValues: {
@@ -2144,7 +2159,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   {
     name: "CrazyRouter",
     websiteUrl: "https://www.crazyrouter.com",
-    apiKeyUrl: "https://www.crazyrouter.com/register",
+    apiKeyUrl: "https://www.crazyrouter.com/register?ref=cc-switch",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
       name: "CrazyRouter",
@@ -2165,6 +2180,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
     category: "third_party",
+    isPartner: true,
+    partnerPromotionKey: "crazyrouter",
     icon: "crazyrouter",
     iconColor: "#000000",
     templateValues: {
@@ -2190,6 +2207,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       models: aiCodeMirrorModels(),
     },
     category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "dmxapi",
     templateValues: {
       apiKey: {
         label: "API Key",
@@ -2198,100 +2217,6 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
     icon: "dmxapi",
-  },
-  {
-    name: "SudoCode.chat",
-    family: "sudocode",
-    websiteUrl: "https://sudocode.chat",
-    apiKeyUrl: "https://sudocode.chat/sign-up",
-    settingsConfig: {
-      npm: "@ai-sdk/openai",
-      name: "SudoCode.chat",
-      options: {
-        baseURL: "https://api.sudocode.chat/v1",
-        apiKey: "",
-        setCacheKey: true,
-      },
-      models: {
-        "gpt-6.1-sol": {
-          name: "GPT-6.1 Sol",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "gpt-6-sol": {
-          name: "GPT-6 Sol",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "gpt-6-luna": {
-          name: "GPT-6 Luna",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "gpt-6-astra": {
-          name: "GPT-6 Astra",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
-    },
-    category: "third_party",
-    icon: "sudocode",
-    templateValues: {
-      apiKey: {
-        label: "API Key",
-        placeholder: "",
-        editorValue: "",
-      },
-    },
-  },
-  {
-    name: "SudoCode.us",
-    family: "sudocode",
-    websiteUrl: "https://sudocode.us",
-    apiKeyUrl: "https://sudocode.us",
-    settingsConfig: {
-      npm: "@ai-sdk/openai",
-      name: "SudoCode.us",
-      options: {
-        baseURL: "https://sudocode.us/v1",
-        apiKey: "",
-        setCacheKey: true,
-      },
-      models: {
-        "gpt-6.1-sol": {
-          name: "GPT-6.1 Sol",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "gpt-6-sol": {
-          name: "GPT-6 Sol",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-        "gpt-6-astra": {
-          name: "GPT-6 Astra",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
-    },
-    category: "third_party",
-    icon: "sudocode-us",
-    templateValues: {
-      apiKey: {
-        label: "API Key",
-        placeholder: "",
-        editorValue: "",
-      },
-    },
   },
   {
     name: "XycAi",
@@ -2308,6 +2233,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       models: apiNebulaModels(),
     },
     category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "xycai",
     icon: "xycai",
     templateValues: {
       apiKey: {
@@ -2341,6 +2268,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         editorValue: "",
       },
     },
+    isPartner: true,
+    partnerPromotionKey: "modelflare",
     icon: "modelflare",
   },
   {
@@ -2358,8 +2287,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         setCacheKey: true,
       },
       models: {
-        "gpt-6.1-sol": {
-          name: "GPT-6.1 Sol",
+        "gpt-6.2-sol": {
+          name: "GPT-6.2 Sol",
           reasoning: true,
           limit: { context: 272000, output: 128000 },
           modalities: { input: ["text", "image"], output: ["text"] },
@@ -2386,6 +2315,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         editorValue: "",
       },
     },
+    isPartner: true,
+    partnerPromotionKey: "alltokens",
     icon: "alltokens",
   },
   {
@@ -2413,12 +2344,14 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         editorValue: "",
       },
     },
+    isPartner: true,
+    partnerPromotionKey: "alltokens_si",
     icon: "alltokens-si",
   },
   {
     name: "APIONE",
     websiteUrl: "https://apione.ai",
-    apiKeyUrl: "https://apione.ai/zh",
+    apiKeyUrl: "https://apione.ai/zh?source=ccswitch",
     // 文档 apione.ai/docs/guides/codex.md：base_url=https://api.apione.ai/v1、wire_api=responses；
     // gpt-6.2-sol 见模型广场 apione.ai/zh/models（2026-11-28），/v1/models 要 Key，未用真 Key 验证
     settingsConfig: {
@@ -2429,14 +2362,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "gpt-6.2-sol": {
-          name: "GPT-6.2 Sol",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: apioneModels(),
     },
     category: "aggregator",
     templateValues: {
@@ -2446,6 +2372,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         editorValue: "",
       },
     },
+    isPartner: true,
+    partnerPromotionKey: "apione",
     icon: "apione",
   },
   {
@@ -2453,7 +2381,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     websiteUrl: "https://www.fastaitoken.com",
     apiKeyUrl: "https://www.fastaitoken.com/register?promo=CC-SWITCH&utm=ccs",
     // Sub2API 网关：Key 绑定分组，GPT 要用 OpenAI 分组的 Key（docs.fastaitoken.com/docs/api-manual）；
-    // 模型列表要登录才能看，模型 ID 取自官方文档示例 gpt-6.1-sol，未用真 Key 验证
+    // gpt-6.2-sol 见模型广场接口 /api/v1/model-plaza（2026-12-07），未用真 Key 验证
     settingsConfig: {
       npm: "@ai-sdk/openai",
       name: "FastAIToken",
@@ -2462,14 +2390,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: {
-        "gpt-6.1-sol": {
-          name: "GPT-6.1 Sol",
-          reasoning: true,
-          limit: { context: 272000, output: 128000 },
-          modalities: { input: ["text", "image"], output: ["text"] },
-        },
-      },
+      models: apioneModels(),
     },
     category: "aggregator",
     templateValues: {
@@ -2479,6 +2400,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         editorValue: "",
       },
     },
+    isPartner: true,
+    partnerPromotionKey: "fastaitoken",
     icon: "fastaitoken",
   },
   // ===== 非赞助商预设：应用内展示按显示名排序，此处文件顺序不影响展示 =====
@@ -3008,7 +2931,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     name: "千问AI平台",
     family: "qianwen",
     planKey: "payg",
-    websiteUrl: "https://platform.qianwenai.com",
+    websiteUrl: "https://platform.qianwenai.com/",
     apiKeyUrl: "https://platform.qianwenai.com/home/api-keys",
     settingsConfig: {
       npm: "@ai-sdk/openai-compatible",
@@ -3080,7 +3003,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     name: "QwenCloud",
     family: "qwencloud",
     planKey: "payg",
-    websiteUrl: "https://home.qwencloud.com",
+    websiteUrl: "https://home.qwencloud.com/",
     apiKeyUrl: "https://home.qwencloud.com/api-keys",
     settingsConfig: {
       npm: "@ai-sdk/openai-compatible",
@@ -3413,13 +3336,13 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     },
   },
   {
-    name: "TeleAI",
+    name: "XingChenAGI",
     websiteUrl: "https://www.teleai.com.cn",
     apiKeyUrl:
       "https://console.teleai.com.cn/model-service-web/system-management/api-key",
     settingsConfig: {
       npm: "@ai-sdk/openai-compatible",
-      name: "TeleAI",
+      name: "XingChenAGI",
       options: {
         baseURL: "https://api-maas.teleai.com.cn/v1",
         apiKey: "",
@@ -3433,7 +3356,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
     category: "cn_official",
-    icon: "teleai",
+    icon: "xingchenagi",
     templateValues: {
       baseURL: {
         label: "Base URL",
@@ -3451,6 +3374,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   {
     name: "MiniMax",
     family: "minimax",
+    planKey: "tokenPlan",
     regionKey: "cn",
     websiteUrl: "https://platform.minimax.cn",
     apiKeyUrl: "https://platform.minimax.cn/subscribe/token-plan",
@@ -3462,7 +3386,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: miniMaxModels(),
+      models: miniMaxPlanModels(),
     },
     category: "cn_official",
     theme: {
@@ -3482,6 +3406,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   {
     name: "MiniMax en",
     family: "minimax",
+    planKey: "tokenPlan",
     regionKey: "intl",
     websiteUrl: "https://platform.minimax.io",
     apiKeyUrl: "https://platform.minimax.io/subscribe/coding-plan",
@@ -3493,7 +3418,73 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
         apiKey: "",
         setCacheKey: true,
       },
-      models: miniMaxModels(),
+      models: miniMaxPlanModels(),
+    },
+    category: "cn_official",
+    theme: {
+      backgroundColor: "#f64551",
+      textColor: "#FFFFFF",
+    },
+    icon: "minimax",
+    iconColor: "#FF6B6B",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+  {
+    name: "MiniMax Pay-as-you-go",
+    family: "minimax",
+    planKey: "payg",
+    regionKey: "cn",
+    websiteUrl: "https://platform.minimax.cn",
+    apiKeyUrl:
+      "https://platform.minimax.cn/user-center/basic-information/interface-key",
+    settingsConfig: {
+      npm: "@ai-sdk/openai-compatible",
+      name: "MiniMax Pay-as-you-go",
+      options: {
+        baseURL: "https://api.minimax.cn/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: miniMaxPaygModels(),
+    },
+    category: "cn_official",
+    theme: {
+      backgroundColor: "#f64551",
+      textColor: "#FFFFFF",
+    },
+    icon: "minimax",
+    iconColor: "#FF6B6B",
+    templateValues: {
+      apiKey: {
+        label: "API Key",
+        placeholder: "",
+        editorValue: "",
+      },
+    },
+  },
+  {
+    name: "MiniMax Pay-as-you-go en",
+    family: "minimax",
+    planKey: "payg",
+    regionKey: "intl",
+    websiteUrl: "https://platform.minimax.io",
+    apiKeyUrl:
+      "https://platform.minimax.io/user-center/basic-information/interface-key",
+    settingsConfig: {
+      npm: "@ai-sdk/openai-compatible",
+      name: "MiniMax Pay-as-you-go en",
+      options: {
+        baseURL: "https://api.minimax.io/v1",
+        apiKey: "",
+        setCacheKey: true,
+      },
+      models: miniMaxPaygModels(),
     },
     category: "cn_official",
     theme: {
@@ -3627,6 +3618,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
     name: "OpenCode Go",
     websiteUrl: "https://opencode.ai/go",
     apiKeyUrl: "https://opencode.ai/go",
+    partnerPromotionKey: "opencode_go",
     settingsConfig: {
       npm: "@ai-sdk/openai-compatible",
       name: "OpenCode Go",
@@ -3689,6 +3681,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
     category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "siliconflow",
     icon: "siliconflow",
     iconColor: "#6E29F6",
     templateValues: {
@@ -3747,6 +3741,8 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
       },
     },
     category: "aggregator",
+    isPartner: true,
+    partnerPromotionKey: "siliconflow",
     icon: "siliconflow",
     iconColor: "#000000",
     templateValues: {
@@ -3892,7 +3888,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
           name: "Claude Fable 5.1",
           reasoning: true,
         },
-        "openai/gpt-6.1-sol": { name: "GPT-6.1 Sol", reasoning: true },
+        "openai/gpt-6.2-sol": { name: "GPT-6.2 Sol", reasoning: true },
         "openai/gpt-6-astra": { name: "GPT-6 Astra", reasoning: true },
         "google/gemini-4-argon": { name: "Gemini 4 Argon", reasoning: true },
         "google/gemini-3.8-flash": {
@@ -4103,7 +4099,7 @@ export const opencodeProviderPresets: OpenCodeProviderPreset[] = [
   {
     name: "PIPELLM",
     websiteUrl: "https://code.pipellm.ai",
-    apiKeyUrl: "https://code.pipellm.ai/login",
+    apiKeyUrl: "https://code.pipellm.ai/login?ref=uvw650za",
     settingsConfig: {
       npm: "@ai-sdk/anthropic",
       name: "PIPELLM",

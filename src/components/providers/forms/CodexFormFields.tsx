@@ -616,7 +616,10 @@ function ReasoningLevelsEditor({
                 )
               }
             >
-              <SelectTrigger className="mt-1 h-8 w-full">
+              <SelectTrigger
+                aria-label={t("codexConfig.defaultReasoningLevel")}
+                className="mt-1 h-8 w-full"
+              >
                 <SelectValue
                   placeholder={t(
                     "codexConfig.defaultReasoningLevelPlaceholder",
@@ -1666,7 +1669,11 @@ export function CodexFormFields({
             onPromptCacheRoutingChange(value as PromptCacheRoutingMode)
           }
         >
-          <SelectTrigger>
+          <SelectTrigger
+            aria-label={t("codexConfig.promptCacheRoutingLabel", {
+              defaultValue: "提示词缓存路由",
+            })}
+          >
             <SelectValue />
           </SelectTrigger>
           <SelectContent>

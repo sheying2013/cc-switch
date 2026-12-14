@@ -6583,6 +6583,7 @@ mod system_proxy_quit {
                 streaming,
                 false, // preserve_exact_header_case → pooled reqwest path
                 None,
+                None, // 没有 per-provider 出站代理
             )
             .await
     }

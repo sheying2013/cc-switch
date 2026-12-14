@@ -11,7 +11,6 @@ export { sessionsApi } from "./sessions";
 export * as authApi from "./auth";
 export * as copilotApi from "./copilot";
 export type { ProviderSwitchEvent } from "./providers";
-export type { Profile, ProfilePayload, ProfilesResponse } from "./profiles";
 export type { GitHubAccount } from "./copilot";
 export type {
   AuthCenterTarget,

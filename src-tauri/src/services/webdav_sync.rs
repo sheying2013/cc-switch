@@ -55,6 +55,8 @@ pub async fn check_connection(settings: &WebDavSyncSettings) -> Result<(), AppEr
 pub async fn upload(
     db: &crate::database::Database,
     settings: &mut WebDavSyncSettings,
+    // 本分支没有加密快照，这个参数只为对齐上游调用点保留。
+    _allow_plaintext_overwrite: bool,
 ) -> Result<Value, AppError> {
     settings.validate()?;
     let auth = auth_for(settings);

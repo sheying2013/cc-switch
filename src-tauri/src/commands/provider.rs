@@ -168,7 +168,8 @@ pub async fn update_provider<R: tauri::Runtime>(
         )
         .await
         .map_err(|error| format!("供应商已保存为模型映射卡，但切换到路由模式失败：{error}"))?;
-        crate::tray::refresh_tray_menu(&app_handle);
+        // 托盘菜单只能在 Wry 上重建，这条命令是泛型（测试用 MockRuntime）：走全局句柄。
+        crate::tray::refresh_tray_menu_global();
     }
 
     Ok(true)

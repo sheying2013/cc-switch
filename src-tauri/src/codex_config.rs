@@ -877,13 +877,13 @@ pub(crate) fn preserve_codex_unmanaged_mcp_servers(
 ) -> Result<String, AppError> {
     let mut proposed = proposed_text
         .parse::<DocumentMut>()
-        .map_err(|e| AppError::McpValidation(format!("解析 proposed config.toml 失败: {e}")))?;
+        .map_err(|e| AppError::Config(format!("解析 proposed config.toml 失败: {e}")))?;
     let live = if live_text.trim().is_empty() {
         DocumentMut::new()
     } else {
         live_text
             .parse::<DocumentMut>()
-            .map_err(|e| AppError::McpValidation(format!("解析 live config.toml 失败: {e}")))?
+            .map_err(|e| AppError::Config(format!("解析 live config.toml 失败: {e}")))?
     };
 
     for id in CODEX_UNMANAGED_MCP_SERVERS {

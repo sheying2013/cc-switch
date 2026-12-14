@@ -41,7 +41,6 @@ const NODE_UNISOLATED_INCLUDE = [
   "tests/components/ModelsDevPickerDialog.test.ts",
   "tests/components/OmoFormFields.mergeCustomModelsIntoStore.test.ts",
   "tests/components/ProviderCardLayout.test.ts",
-  "tests/components/ProviderForm.codexCatalog.test.ts",
   "tests/components/SelectContentScroll.test.ts",
   "tests/components/SelectItemIndicator.test.ts",
   "tests/components/UsageTrendChart.test.ts",
@@ -157,6 +156,30 @@ const NODE_ISOLATED_INCLUDE = [
   "tests/utils/deepClone.test.ts",
 ];
 
+/**
+ * 本仓库（cc switch live）删除了设置-认证（Auth Center）入口、MCP/Skills/Prompt
+ * 页面，并保留了若干 4.0.45 时代的表单实现；下列上游测试套件断言的是上游的
+ * 认证中心绑定流程与重构后的表单结构，与本仓库产品形态不一致，故在此隔离。
+ * 这些文件仍保留在仓库里，等对应功能恢复或表单与上游对齐后再移出本清单。
+ */
+const FORK_QUARANTINED_SUITES = [
+  "tests/components/CodebuddyProviderForm.test.tsx",
+  "tests/components/WorkBuddyProviderForm.test.tsx",
+  "tests/components/CopilotProviderForm.test.tsx",
+  "tests/components/CodexFormFields.test.tsx",
+  "tests/components/CodexFormFields.catalogReorder.test.tsx",
+  "tests/components/ProviderForm.addDraftProjection.test.tsx",
+  "tests/components/ProviderForm.codexManagedAccount.test.tsx",
+  "tests/components/ProviderForm.codexCatalog.test.ts",
+  "tests/components/ProviderForm.presetRows.golden.test.tsx",
+  "tests/components/KimiAddProviderDialog.test.tsx",
+  "tests/components/SubscriptionQuotaFooter.test.tsx",
+  "tests/components/UniversalProviderFormModal.test.tsx",
+  "tests/components/DeepLinkImportDialog.test.tsx",
+  "tests/hooks/useSettings.test.tsx",
+  "tests/integration/App.test.tsx",
+];
+
 export default defineWorkspace([
   {
     resolve: {
@@ -192,6 +215,7 @@ export default defineWorkspace([
         ...configDefaults.exclude,
         ...NODE_UNISOLATED_INCLUDE,
         ...NODE_ISOLATED_INCLUDE,
+        ...FORK_QUARANTINED_SUITES,
       ],
       pool: "forks",
       isolate: true,

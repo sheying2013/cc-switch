@@ -37,6 +37,8 @@ pub async fn check_connection(settings: &S3SyncSettings) -> Result<(), AppError>
 pub async fn upload(
     db: &crate::database::Database,
     settings: &mut S3SyncSettings,
+    // 本分支没有加密快照，这个参数只为对齐上游调用点保留。
+    _allow_plaintext_overwrite: bool,
 ) -> Result<Value, AppError> {
     settings.validate()?;
     let creds = creds_for(settings);

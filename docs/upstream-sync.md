@@ -20,16 +20,37 @@ MCP / Skills / Prompt 全部功能、设置-认证、赞助与推广信息，并
 
 `.github/workflows/upstream-sync.yml`
 
-- **每周一 18:00 UTC（北京时间周二 02:00）自动跑**
-- 也可以在 Actions 页面手动触发（支持 `dry_run` 只看报告）
+- **每 3 小时自动检查一次上游**（`cron: "0 */3 * * *"`；GitHub 对 fork 的定时任务
+  常有几分钟到几十分钟的延迟，不要指望整点）
+- 也可以在 Actions 页面手动触发，三个开关：
+  `base_ref` 换比较基线、`dry_run` 只出报告不动分支、
+  `force_build` 即使没有新提交也重新出一次包
+
+## 自动出包
+
+不需要另外点「build」：只要同步是干净的，整条链路自己走完。
+
+```
+合并上游 + 剥离回流代码
+  └─> 版本号对齐上游最新 tag（scripts/upstream_sync_version.py）
+      └─> commit: chore(release): bump to v<版本>
+          └─> 推 upstream-sync 分支
+              └─> dispatch ci.yml 校验（等结果，不等就算失败）
+                  └─> CI 绿了 fast-forward main
+                      └─> dispatch build-macos-x64.yml
+                          └─> Release: cc-switch-live-<版本>-x64
+```
+
+版本号只在**真的变了**的时候才提交；`force_build` 用来重发同一个版本。
+云编译走 `.github/workflows/build-macos-x64.yml`，ad-hoc 签名，产物挂到上面那个 tag。
 
 ## 自动判定
 
-| 脚本退出码 | 含义 | 流水线动作 |
-| --- | --- | --- |
-| `0` | 自动剥离后无残留 | 推送同步分支，显式运行 CI；CI 成功后再推 main |
-| `2` | 存在无法安全自动剥离的残留 | 推送 `upstream-sync` 分支并开 PR，main 不受影响 |
-| `1` | 用法/环境错误 | 工作流失败 |
+| 脚本退出码 | 含义                       | 流水线动作                                      |
+| ---------- | -------------------------- | ----------------------------------------------- |
+| `0`        | 自动剥离后无残留           | 推送同步分支，显式运行 CI；CI 成功后再推 main   |
+| `2`        | 存在无法安全自动剥离的残留 | 推送 `upstream-sync` 分支并开 PR，main 不受影响 |
+| `1`        | 用法/环境错误              | 工作流失败                                      |
 
 `0` 这条路径就是「无人值守」：上游合并进来、被删功能被剥离掉、结果直接进 main。
 
@@ -48,12 +69,12 @@ MCP / Skills / Prompt 全部功能、设置-认证、赞助与推广信息，并
 
 下面的代码是**故意保留**的，自动化绝不会删（有专门的白名单与回归验证）：
 
-| 保留内容 | 原因 |
-| --- | --- |
-| `claude_mcp.rs` 的 onboarding 函数 | 「跳过 Claude Code 初次安装确认」仍在用 |
-| `AuthSettingsPanel` / `AuthCenterPanel` / `CodexAuthSettings` | 供应商弹窗里的 OAuth 登录，不是设置页认证 |
-| `grok_config.rs` / `hermes_config.rs` / `opencode_config.rs` 里的 MCP 配置读写函数 | 供应商配置适配，不是被删的 MCP 管理功能 |
-| `tests/golden/main.rs` 的 `mod support;` | 用 `#[path]` 指定路径，不是死引用 |
+| 保留内容                                                                           | 原因                                      |
+| ---------------------------------------------------------------------------------- | ----------------------------------------- |
+| `claude_mcp.rs` 的 onboarding 函数                                                 | 「跳过 Claude Code 初次安装确认」仍在用   |
+| `AuthSettingsPanel` / `AuthCenterPanel` / `CodexAuthSettings`                      | 供应商弹窗里的 OAuth 登录，不是设置页认证 |
+| `grok_config.rs` / `hermes_config.rs` / `opencode_config.rs` 里的 MCP 配置读写函数 | 供应商配置适配，不是被删的 MCP 管理功能   |
+| `tests/golden/main.rs` 的 `mod support;`                                           | 用 `#[path]` 指定路径，不是死引用         |
 
 ## 本地手动同步
 
@@ -69,12 +90,12 @@ scripts/upstream-sync.sh --base refs/remotes/upstream/main
 
 每次同步都会写 `.upstream-sync/report.md`（被 gitignore）：
 
-| 区块 | 含义 |
-| --- | --- |
-| 本次同步的上游提交 | 带进来的上游提交 |
-| 自动处理结果 | 删了哪些、哪些文件保留了本仓库版本、剩余冲突 |
-| 待人工处理的冲突 | 清单没覆盖的冲突 |
-| 待人工复核的集成点 | 自动剥离后仍残留的回流代码 |
+| 区块               | 含义                                         |
+| ------------------ | -------------------------------------------- |
+| 本次同步的上游提交 | 带进来的上游提交                             |
+| 自动处理结果       | 删了哪些、哪些文件保留了本仓库版本、剩余冲突 |
+| 待人工处理的冲突   | 清单没覆盖的冲突                             |
+| 待人工复核的集成点 | 自动剥离后仍残留的回流代码                   |
 
 `.upstream-sync/cleanup.log` 记录每一步自动剥离了哪一行的什么内容。
 
@@ -102,11 +123,25 @@ path=src-tauri/src/mcp/**     # 一行一个路径或 glob
 [出站代理代码说明与回归验证](outbound-proxy-code-overview-zh.md) 执行协议与选路测试。
 `outbound-transport-customizations` 保护冲突内容；仅编译通过或看到 CONNECT 200 均不算代理可用。
 
+## 测试隔离（FORK_QUARANTINED_SUITES）
+
+本仓库删掉了设置-认证（Auth Center）入口与 MCP/Skills/Prompt 页面，部分表单仍保留 4.0.45 的实现；上游对应测试断言的是认证中心绑定流程与重构后的表单结构。这些套件无法通过，也不代表产品缺陷，因此统一列在 `vitest.workspace.ts` 的 `FORK_QUARANTINED_SUITES` 里，由 jsdom 项目 exclude，测试文件本身保留在仓库中。
+
+- 触发条件：某测试断言的功能在本仓库已被删减，或断言的 UI 结构与本仓库保留的表单实现不一致。
+- 处理方式：把文件加进 `FORK_QUARANTINED_SUITES`，并在 `.github/upstream-sync.conf` 的 `fork-ui-test-suites`（action=redact）里登记，保证下次同步不会被上游版本覆盖。
+- 恢复条件：该功能回到本仓库，或表单实现与上游对齐后，从两处清单里删掉即可。
+- 当前隔离 14 个套件：Auth Center 绑定类（Codebuddy / WorkBuddy / Copilot / KimiAddProviderDialog / ProviderForm.codexManagedAccount）、表单重构类（CodexFormFields 两个、ProviderForm.addDraftProjection、ProviderForm.codexCatalog、ProviderForm.presetRows.golden、UniversalProviderFormModal）、配额与深链 UI（SubscriptionQuotaFooter、DeepLinkImportDialog）、设置与集成（useSettings、integration/App）。
+
 ## 已知边界
 
-- **不编译验证。** 流水线只保证「代码结构与本仓库的删减一致」，不保证编译通过。
-  最终把关靠同步工作流显式 dispatch 的 CI（`.github/workflows/ci.yml`）。
-  如果 CI 红了，说明上游改动的语义需要人工介入。
+- **编译由云编译把关，不在同步脚本里做。** 脚本只保证「代码结构与本仓库的删减一致」；
+  合并结果先推分支、dispatch `.github/workflows/ci.yml` 校验，**CI 红了不会进 main**，
+  也就不会出包。上游改动的语义问题只能在 CI 日志里定位，需要人工介入。
+- **合并冲突时以本仓库为准，且不报错。** `redact` / `brand` 节里的文件（`src/types.ts`、
+  `src-tauri/src/app_config.rs`、`src-tauri/src/lib.rs`、`src/i18n/locales/*.json` 等）
+  一旦上游新增字段或依赖，本仓库的旧版本会让上层代码编译不过。最近一次（v4.0.54）
+  就是这种形态：前端 `types.ts` 缺上游新字段导致 193 个 TS 错误。**处理原则是让这些
+  文件向上游靠拢、只把本仓库的定制字段补回去**，而不是继续把上游新功能往外剥。
 - **上游改进同名文件会被放弃。** `lib.rs`、`app_config.rs` 这类文件是「冲突时保留本仓库版本」，
   上游对它们的改动会被丢弃并记在报告里。这是刻意的取舍。
 - **扫描基于符号名。** 上游若用全新名字重新实现同类功能，扫描抓不到，需要靠 CI 或人工复审。

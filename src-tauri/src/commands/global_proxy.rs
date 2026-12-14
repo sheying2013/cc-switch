@@ -88,6 +88,22 @@ pub async fn set_global_proxy_url(
     Ok(())
 }
 
+/// 按数据库里存的值重新应用进程级出站代理。
+///
+/// 导入配置、批量写库这类绕过 `set_global_proxy_url` 的路径改完代理后调用，
+/// 让运行态与数据库记录保持一致。
+pub(crate) fn reload_global_proxy_from_db(
+    db: &crate::database::Database,
+) -> Result<(), String> {
+    let stored = db.get_global_proxy_url().map_err(|e| e.to_string())?;
+    if let Err(error) = http_client::apply_proxy(stored.as_deref()) {
+        // 应用失败时回到直连，避免进程停在半配置状态。
+        let _ = http_client::apply_proxy(None);
+        return Err(error);
+    }
+    Ok(())
+}
+
 /// 获取全局代理是否启用链式代理
 #[tauri::command]
 pub fn get_global_proxy_chaining(state: tauri::State<'_, AppState>) -> Result<bool, String> {

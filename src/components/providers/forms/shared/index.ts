@@ -10,7 +10,6 @@ export { NativeConfigEditor } from "./NativeConfigEditor";
 export {
   OfficialAccountAddForm,
   OfficialAccountManagedInfo,
-  useClaudeOfficialAddBlockedByWsl,
   useOfficialAccountAddStep,
 } from "./OfficialAccountManaged";
 export { officialAuthTargetForPreset } from "@/lib/authBinding";
