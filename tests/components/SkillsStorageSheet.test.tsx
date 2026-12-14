@@ -2,8 +2,6 @@ import { render, screen, waitFor } from "@testing-library/react";
 import userEvent from "@testing-library/user-event";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import { SkillsStorageSheet } from "@/components/skills/SkillsStorageSheet";
-
 const m = vi.hoisted(() => ({
   settings: {
     skillStorageLocation: "cc_switch",

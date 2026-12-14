@@ -4,7 +4,6 @@ import userEvent from "@testing-library/user-event";
 import { http, HttpResponse } from "msw";
 import { beforeEach, describe, expect, it, vi } from "vitest";
 
-import PromptPanel from "@/components/prompts/PromptPanel";
 import { promptsApi, type Prompt } from "@/lib/api";
 import { server } from "../msw/server";
 import { createTestQueryClient } from "../utils/testQueryClient";

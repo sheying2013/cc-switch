@@ -12,7 +12,6 @@ use std::{
 use crate::sync_utils::MutexExt;
 use futures::{future::AbortHandle, future::Abortable, stream, StreamExt};
 use process_wrap::tokio::{ChildWrapper, CommandWrap, KillOnDrop};
-use rmcp::{
     model::{ClientInfo, Implementation},
     transport::{
         async_rw::AsyncRwTransport,
@@ -29,8 +28,6 @@ use rmcp::{
 use serde::{Deserialize, Serialize};
 use std::sync::LazyLock;
 use tokio::process::Command;
-
-use crate::app_config::McpServer;
 
 // Package launchers such as npx/uvx may need time to prepare a cold start.
 const CHECK_TIMEOUT: Duration = Duration::from_secs(30);

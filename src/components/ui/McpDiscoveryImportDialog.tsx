@@ -3,7 +3,6 @@ import { useTranslation } from "react-i18next";
 import { Button } from "@/components/ui/button";
 import { DialogDescription, DialogTitle } from "@/components/ui/dialog";
 import { APP_DISPLAY_NAME } from "@/components/shell/AppGlyph";
-import type { UnmanagedMcpServer } from "@/lib/api/mcp";
 import { appHas } from "@/config/appSpecs";
 import { cn } from "@/lib/utils";
 import { MatrixSearch } from "./AppMatrix";
